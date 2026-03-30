@@ -75,11 +75,10 @@ pub fn get_service_bundle_fqin_initial_power_state() -> ServiceFqin {
 }
 
 /// Gets lifecycle manager binder service handler
-pub fn get_lifecycle_manager() -> binder::Strong<dyn ILifecycleManager> {
+pub fn get_lifecycle_manager() -> Result<binder::Strong<dyn ILifecycleManager>, Status> {
     let descriptor =
         <BpLifecycleManager as ILifecycleManager>::get_descriptor().to_owned() + "/default";
-    let expect_str = "Unable to find {descriptor}";
-    binder::wait_for_interface(&descriptor).expect(expect_str)
+    Ok(binder::wait_for_interface(&descriptor)?)
 }
 
 /// Asserts that a service bundle with the given service_fqin is in created state.
@@ -87,11 +86,12 @@ pub fn assert_service_is_created(service_fqin: &ServiceFqin) {
     let mut res = false;
     for _ in 1..20 {
         thread::sleep(Duration::from_millis(500));
-        let result = get_lifecycle_manager().getServiceBundleState(service_fqin);
-        if let Ok(state) = result {
-            if state != IServiceBundleState::CREATED {
-                continue;
-            } else {
+        let lm = match get_lifecycle_manager() {
+            Ok(lm) => lm,
+            Err(_) => continue,
+        };
+        if let Ok(state) = lm.getServiceBundleState(service_fqin) {
+            if state == IServiceBundleState::CREATED {
                 res = true;
                 break;
             }
@@ -106,11 +106,12 @@ pub fn assert_service_is_started(service_fqin: &ServiceFqin) {
     let mut res = false;
     for _ in 1..20 {
         thread::sleep(Duration::from_millis(500));
-        let result = get_lifecycle_manager().getServiceBundleState(service_fqin);
-        if let Ok(state) = result {
-            if state != IServiceBundleState::STARTED {
-                continue;
-            } else {
+        let lm = match get_lifecycle_manager() {
+            Ok(lm) => lm,
+            Err(_) => continue,
+        };
+        if let Ok(state) = lm.getServiceBundleState(service_fqin) {
+            if state == IServiceBundleState::STARTED {
                 res = true;
                 break;
             }
@@ -125,18 +126,19 @@ pub fn assert_service_is_destroyed(service_fqin: &ServiceFqin) {
     let mut res = false;
     for _ in 1..20 {
         thread::sleep(Duration::from_millis(500));
-        let result = get_lifecycle_manager().getServiceBundleState(service_fqin);
+        let lm = match get_lifecycle_manager() {
+            Ok(lm) => lm,
+            Err(_) => continue,
+        };
         // In current LM logic, after service bundle stops, it deregisters it and removes it from internal states.
         // So we need to wait until the service returns SERVICE_NOT_FOUND error.
-        if let Err(status) = result {
+        if let Err(status) = lm.getServiceBundleState(service_fqin) {
             res = status
                 == Status::new_service_specific_error_str::<String>(
                     ResponseCode::SERVICE_NOT_FOUND.0,
                     None,
                 );
             break;
-        } else {
-            continue;
         }
     }
 
