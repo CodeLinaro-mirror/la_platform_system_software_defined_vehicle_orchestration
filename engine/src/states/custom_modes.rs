@@ -244,26 +244,29 @@ async fn wait_for_mode_update(
     mut bundle: Box<dyn OrchServiceBundle>,
     mut receiver: Receiver<SetCustomStateRequest>,
 ) {
-    if let Some(publisher) = bundle.get_custom_modes_publisher() {
-        while let Some(custom_state_request) = receiver.recv().await {
-            event!(
-                tracing::Level::INFO,
-                "Propagating custom transition request to orchestrators {}",
-                custom_state_request
-            );
-            let res = publisher.publish(&GlobalCustomStateChange {
-                name: custom_state_request.mode.to_string(),
-                value: custom_state_request.value.to_string(),
-                timestamp: custom_state_request.timestamp,
-                ..Default::default()
-            });
-            info!(
-                "Propagated custom mode {:?} with value {:?} and with result {:?}",
-                custom_state_request.mode, custom_state_request.value, res
-            );
+    match bundle.get_custom_modes_publisher() {
+        Some(publisher) => {
+            while let Some(custom_state_request) = receiver.recv().await {
+                event!(
+                    tracing::Level::INFO,
+                    "Propagating custom transition request to orchestrators {}",
+                    custom_state_request
+                );
+                let res = publisher.publish(&GlobalCustomStateChange {
+                    name: custom_state_request.mode.to_string(),
+                    value: custom_state_request.value.to_string(),
+                    timestamp: custom_state_request.timestamp,
+                    ..Default::default()
+                });
+                info!(
+                    "Propagated custom mode {:?} with value {:?} and with result {:?}",
+                    custom_state_request.mode, custom_state_request.value, res
+                );
+            }
         }
-    } else {
-        error!("Error creating custom mode publisher");
+        _ => {
+            error!("Error creating custom mode publisher");
+        }
     }
 }
 
@@ -273,47 +276,51 @@ async fn subscribe_to_custom_modes(
     custom_mode_subscriptions: Arc<DashMap<String, Arc<CancellationToken>>>,
     polling_time: Duration,
 ) {
-    if let Ok(unit_type) = UnitType::builder()
+    match UnitType::builder()
         .set_sdv_package_name("com.android.sdv.orchestrator")
         .set_service_bundle_name("OrchestratorServiceBundle")
         .set_unit_type_name("GlobalCustomStateChange")
         .build()
     {
-        let (sender, mut receiver) = channel::<ServiceUnitChangeEvent>(1);
-        let comms_clone = orchestration_comms.clone();
-        tokio::spawn(async move {
-            let res = comms_clone.subscribe_service_unit_change_by_type(sender, unit_type).await;
-            if let Err(err) = res {
-                warn!("Error initialising Service discovery Manager for custom modes: {err:?}");
-            }
-        });
-        while let Some(unit_change_event) = receiver.recv().await {
-            match unit_change_event {
-                ServiceUnitChangeEvent::Registered(service_identity) => {
-                    info!(
-                        "New custom mode publisher registered in vm {:?}",
-                        service_identity.fqin.get_sdv_vm_name()
-                    );
-                    handle_individual_subscription(
-                        service_identity.name,
-                        service_identity.fqin,
-                        orchestration_comms.clone(),
-                        update_sender.clone(),
-                        Arc::clone(&custom_mode_subscriptions),
-                        polling_time,
-                    );
+        Ok(unit_type) => {
+            let (sender, mut receiver) = channel::<ServiceUnitChangeEvent>(1);
+            let comms_clone = orchestration_comms.clone();
+            tokio::spawn(async move {
+                let res =
+                    comms_clone.subscribe_service_unit_change_by_type(sender, unit_type).await;
+                if let Err(err) = res {
+                    warn!("Error initialising Service discovery Manager for custom modes: {err:?}");
                 }
-                ServiceUnitChangeEvent::Unregistered(service_identity) => {
-                    let vm_name = service_identity.fqin.get_sdv_vm_name();
-                    info!("Custom mode publisher unregistered in vm {vm_name:?}");
-                    if let Some(entry) = custom_mode_subscriptions.get(vm_name) {
-                        entry.value().cancel();
+            });
+            while let Some(unit_change_event) = receiver.recv().await {
+                match unit_change_event {
+                    ServiceUnitChangeEvent::Registered(service_identity) => {
+                        info!(
+                            "New custom mode publisher registered in vm {:?}",
+                            service_identity.fqin.get_sdv_vm_name()
+                        );
+                        handle_individual_subscription(
+                            service_identity.name,
+                            service_identity.fqin,
+                            orchestration_comms.clone(),
+                            update_sender.clone(),
+                            Arc::clone(&custom_mode_subscriptions),
+                            polling_time,
+                        );
+                    }
+                    ServiceUnitChangeEvent::Unregistered(service_identity) => {
+                        let vm_name = service_identity.fqin.get_sdv_vm_name();
+                        info!("Custom mode publisher unregistered in vm {vm_name:?}");
+                        if let Some(entry) = custom_mode_subscriptions.get(vm_name) {
+                            entry.value().cancel();
+                        }
                     }
                 }
             }
         }
-    } else {
-        error!("Failed to create unit type for GlobalCustomStateChange");
+        _ => {
+            error!("Failed to create unit type for GlobalCustomStateChange");
+        }
     }
 }
 
@@ -468,14 +475,15 @@ async fn create_observer(
         ))
         .await;
     if let Ok(public) = publication {
-        if let Ok(observer) = public.observe(&SubscribeOptions::default()).await {
-            Ok(sdv_mw_rs_comms::observe::<GlobalCustomStateChange>(observer))
-        } else {
-            warn!("Failed to find publication observer");
-            Err(SdvStatus::with_message(
-                SdvStatusCode::Unknown,
-                "Error finding custom modes publication.",
-            ))
+        match public.observe(&SubscribeOptions::default()).await {
+            Ok(observer) => Ok(sdv_mw_rs_comms::observe::<GlobalCustomStateChange>(observer)),
+            _ => {
+                warn!("Failed to find publication observer");
+                Err(SdvStatus::with_message(
+                    SdvStatusCode::Unknown,
+                    "Error finding custom modes publication.",
+                ))
+            }
         }
     } else {
         warn!("Failed to find publication observer");
