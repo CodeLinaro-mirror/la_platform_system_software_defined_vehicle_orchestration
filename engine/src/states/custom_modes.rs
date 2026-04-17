@@ -28,7 +28,6 @@ use regex::Error as RegexError;
 use regex::Regex;
 use sdv_comms::id::ServiceFqin;
 use sdv_comms::sd::UnitType;
-use sdv_mw_rs_com_android_sdv_orchestrator_orchestrator_service_bundle::publisher;
 use sdv_mw_rs_com_android_sdv_orchestrator_orchestrator_service_bundle::OrchestratorServiceBundle;
 use sdv_mw_rs_comms::Publisher;
 use sdv_mw_rs_comms::{SubscribeOptions, UnitName, UnitQuery};
@@ -64,9 +63,16 @@ trait OrchServiceBundle: Send {
     fn get_custom_modes_publisher(&mut self) -> Option<Publisher<GlobalCustomStateChange>>;
 }
 
-impl OrchServiceBundle for OrchestratorServiceBundle {
+pub(crate) struct OrchestratorBundleWrapper {
+    // Hold the OrchestratorServiceBundle to ensure it isn't dropped, keeping its
+    // associated RPC server alive.
+    pub(crate) _bundle: OrchestratorServiceBundle,
+    pub(crate) publisher: Option<Publisher<GlobalCustomStateChange>>,
+}
+
+impl OrchServiceBundle for OrchestratorBundleWrapper {
     fn get_custom_modes_publisher(&mut self) -> Option<Publisher<GlobalCustomStateChange>> {
-        self.take_publisher(publisher::Variant::UNIQUE)
+        self.publisher.take()
     }
 }
 
@@ -171,10 +177,20 @@ impl CustomModesHandler {
         let handler = Self { custom_modes, sender };
         let server: Arc<CustomModesHandler> = Arc::new(handler.clone());
         let orch_bundle = orchestration_comms.get_orch_service_bundle((server,)).await;
+        let publisher = orchestration_comms.get_custom_modes_publisher().await;
+
+        let wrapped_bundle = match (orch_bundle, publisher) {
+            (Ok(bundle), Ok(publ)) => {
+                Ok(Box::new(OrchestratorBundleWrapper { _bundle: bundle, publisher: Some(publ) })
+                    as Box<dyn OrchServiceBundle>)
+            }
+            (Err(e), _) => Err(e),
+            (_, Err(e)) => Err(e),
+        };
 
         Self::set_up_custom_modes(
             update_sender,
-            orch_bundle.map(|bundle| Box::new(bundle) as Box<dyn OrchServiceBundle>),
+            wrapped_bundle,
             receiver,
             orchestration_comms,
             Arc::new(DashMap::new()),

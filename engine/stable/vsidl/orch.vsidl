@@ -18,20 +18,26 @@ package: "com.android.sdv.orchestrator"
 
 service_bundle {
     name: "OrchestratorServiceBundle"
+
     subscriber {
         message: "com.android.sdv.vpm.vehicle.VehicleStateChange"
+        topic: "com-android-sdv-vpm-vehicle-vehicle-state-change-unique"
     }
 
     # Propagation of custom modes to other VMs
     publisher {
         message: "GlobalCustomStateChange"
+        topic: "com-android-sdv-orchestrator-global-custom-state-change-unique"
+        capacity: 100
     }
     subscriber {
         message: "GlobalCustomStateChange"
+        topic: "com-android-sdv-orchestrator-global-custom-state-change-unique"
     }
 
     # Allow service bundles to send new values for custom modes
     server {
-      service: "CustomStateService"
+        service: "CustomStateService"
+        channel: "com-android-sdv-orchestrator-custom-state-service"
     }
 }

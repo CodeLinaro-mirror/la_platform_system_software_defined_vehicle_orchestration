@@ -52,6 +52,7 @@ rust_defaults {
         "libsdv_orch_api_stable",
         "libsdv_orch_dist_config_proto",
         "libsdv_mw_rs_comms",
+        "libsdv_mw_clientlib",
         "libprotobuf",
         "librustutils",
         "libtokio_util",
@@ -108,6 +109,7 @@ rust_test {
         "libsdv_mw_rs_test_sdv_vpm_vpm_system_client",
         "libsdv_mw_rs_sdv_comms",
         "libsdv_mw_rs_comms",
+        "libsdv_mw_clientlib",
     ],
     ld_flags: ["-Wl,--no-as-needed"],
     test_options: {
@@ -145,6 +147,7 @@ rust_test {
         "libcom_android_sdv_orchestrator_custom_state_service_rpc_rs",
         "libsdv_mw_rs_sdv_comms",
         "libsdv_mw_rs_comms",
+        "libsdv_mw_clientlib",
         "libsdv_orch_api_stable",
     ],
     ld_flags: ["-Wl,--no-as-needed"],

@@ -21,9 +21,11 @@ service_bundle {
 
     client {
         service: "com.android.sdv.orchestrator.CustomStateService"
+        channel: "com-android-sdv-orchestrator-custom-state-service"
     }
 
     client {
         service: "com.android.sdv.vpm.VpmSystemService"
+        channel: "com-android-sdv-vpm-vpm-system-service"
     }
 }

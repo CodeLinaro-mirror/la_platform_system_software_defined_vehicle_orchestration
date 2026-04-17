@@ -1455,6 +1455,9 @@ mod tests {
             .expect_get_orch_service_bundle()
             .returning(|_| Err(SdvStatus::new(SdvStatusCode::Unknown)));
         mock_orch_comms
+            .expect_get_custom_modes_publisher()
+            .returning(|| Err(SdvStatus::new(SdvStatusCode::Unknown)));
+        mock_orch_comms
             .expect_subscribe_service_unit_change_by_type()
             .returning(|_, _| Err(SdvStatus::new(SdvStatusCode::Unknown)));
         let subscriber = OrchStateSubscriber::new_with(

@@ -25,10 +25,8 @@ mod tests {
     use named_lock::NamedLock;
     use sdv_comms::id::ServiceFqin as Fqin;
     use sdv_comms::ContextRef;
-    use sdv_mw_rs_com_android_sdv_test_orchestrator_orch_test_service_bundle::OrchTestServiceBundle;
+    use sdv_mw_rs_com_android_sdv_test_orchestrator_orch_test_service_bundle::ClientDescriptors;
     use sdv_mw_rs_comms::ClientOptions;
-    use sdv_mw_rs_comms::RpcClient;
-    use sdv_mw_rs_comms::UnitName;
     use sdv_mw_rs_sdv_comms::SdvComms;
     use sdv_orch_tests_common::test_common::*;
     use sdv_vpm_api::vehicle::VpmVehicleState;
@@ -47,20 +45,14 @@ mod tests {
         async fn new(instance_name: &str) -> Self {
             let context_ref = Self::create_context(instance_name);
             let comms = SdvComms { context: context_ref };
-            let bundle = OrchTestServiceBundle::new(Arc::new(comms)).await.unwrap();
 
-            let vpm_client = bundle
-                .create_rpc_client::<VpmClient>(
-                    UnitName::builder()
-                        .package_name("com.android.sdv.vpm")
-                        .bundle_name("VpmSystemServiceBundle")
-                        .service_unit_name(VpmClient::DEFAULT_UNIT_NAME)
-                        .build()
-                        .unwrap(),
-                    ClientOptions::default(),
-                )
-                .await
-                .unwrap();
+            let vpm_client = sdv_mw_clientlib::create_rpc_client(
+                &comms,
+                ClientDescriptors::<VpmClient>::COM_ANDROID_SDV_VPM_VPM_SYSTEM_SERVICE,
+                ClientOptions::default(),
+            )
+            .await
+            .unwrap();
 
             Self { vpm_client: Arc::new(vpm_client) }
         }

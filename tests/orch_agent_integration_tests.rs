@@ -25,7 +25,7 @@ mod tests {
     use protobuf::MessageField;
     use sdv_comms::id::ServiceFqin as Fqin;
     use sdv_comms::ContextRef;
-    use sdv_mw_rs_com_android_sdv_test_orchestrator_orch_test_service_bundle::OrchTestServiceBundle;
+    use sdv_mw_rs_com_android_sdv_test_orchestrator_orch_test_service_bundle::ClientDescriptors;
     use google_sdv_orchestration::aidl::google::sdv::orchestration::ServiceBundleInstanceRecoveryState::ServiceBundleInstanceRecoveryState;
     use google_sdv_orchestration::aidl::google::sdv::orchestration::ServiceBundleInstanceLifecycleState::ServiceBundleInstanceLifecycleState;
     use google_sdv_orchestration::aidl::google::sdv::orchestration::IServiceBundleInstanceStateChangeListener::BnServiceBundleInstanceStateChangeListener;
@@ -35,8 +35,6 @@ mod tests {
     use google_sdv_orchestration::aidl::google::sdv::orchestration::IOrchestrationAgent::BpOrchestrationAgent;
     use google_sdv_orchestration::aidl::google::sdv::orchestration::IOrchestrationAgent::IOrchestrationAgent;
     use binder::{BinderFeatures, Interface, Strong};
-    use sdv_mw_rs_comms::RpcClient;
-    use sdv_mw_rs_comms::UnitName;
     use sdv_mw_rs_sdv_comms::SdvComms;
     use sdv_orch_api_stable::local_custom_modes::{SetCustomStateRequest, SetCustomStateResponse};
     use sdv_orch_tests_common::test_common::*;
@@ -59,20 +57,14 @@ mod tests {
                 .unwrap();
             let context_ref = ContextRef::create(fqin);
             let comms = SdvComms { context: context_ref };
-            let bundle = OrchTestServiceBundle::new(Arc::new(comms)).await.unwrap();
 
-            let custom_modes_client = bundle
-                .create_rpc_client::<Client>(
-                    UnitName::builder()
-                        .package_name("com.android.sdv.orchestrator")
-                        .bundle_name("OrchestratorServiceBundle")
-                        .service_unit_name(Client::DEFAULT_UNIT_NAME)
-                        .build()
-                        .unwrap(),
-                    ClientOptions::default(),
-                )
-                .await
-                .unwrap();
+            let custom_modes_client = sdv_mw_clientlib::create_rpc_client(
+                &comms,
+                ClientDescriptors::<Client>::COM_ANDROID_SDV_ORCHESTRATOR_CUSTOM_STATE_SERVICE,
+                ClientOptions::default(),
+            )
+            .await
+            .unwrap();
 
             Self { custom_modes_client: Arc::new(custom_modes_client) }
         }

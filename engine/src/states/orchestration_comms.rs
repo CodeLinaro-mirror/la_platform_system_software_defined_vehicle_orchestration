@@ -26,11 +26,15 @@ use sdv_comms::sd::ServiceUnitDefinition;
 use sdv_comms::sd::UnitChangeEventStream;
 use sdv_comms::sd::UnitNameDiscoveryArgs;
 use sdv_comms::sd::UnitType;
-use sdv_mw_rs_com_android_sdv_orchestrator_orchestrator_service_bundle::OrchestratorServiceBundle;
+use sdv_mw_rs_com_android_sdv_orchestrator_orchestrator_service_bundle::{
+    OrchestratorServiceBundle, PublisherDescriptors,
+};
 use sdv_mw_rs_comms::Communicate;
 use sdv_mw_rs_comms::Publication;
+use sdv_mw_rs_comms::Publisher;
 use sdv_mw_rs_comms::UnitQuery;
 use sdv_mw_rs_sdv_comms::SdvComms;
+use sdv_orch_api_stable::global_custom_modes::GlobalCustomStateChange;
 use sdv_status_rs::SdvResult;
 use sdv_status_rs::SdvStatus;
 use sdv_status_rs::SdvStatusCode;
@@ -47,6 +51,8 @@ pub(crate) trait OrchestrationComms: Send + Sync {
             std::sync::Arc<dyn com_android_sdv_orchestrator_custom_state_service_rpc::Interface>,
         ),
     ) -> SdvResult<OrchestratorServiceBundle>;
+
+    async fn get_custom_modes_publisher(&self) -> SdvResult<Publisher<GlobalCustomStateChange>>;
 
     async fn get_publication(&self, query: &UnitQuery) -> SdvResult<Arc<dyn Publication>>;
 
@@ -156,7 +162,19 @@ impl OrchestrationComms for SdvComms {
             std::sync::Arc<dyn com_android_sdv_orchestrator_custom_state_service_rpc::Interface>,
         ),
     ) -> SdvResult<OrchestratorServiceBundle> {
-        OrchestratorServiceBundle::new(Arc::new(self.clone()), servers).await
+        OrchestratorServiceBundle::builder()
+            .set_comms(Arc::new(self.clone()))
+            .set_server_com_android_sdv_orchestrator_custom_state_service(servers.0)
+            .build()
+            .await
+    }
+
+    async fn get_custom_modes_publisher(&self) -> SdvResult<Publisher<GlobalCustomStateChange>> {
+        sdv_mw_clientlib::create_publisher(
+            self,
+            PublisherDescriptors::<GlobalCustomStateChange>::COM_ANDROID_SDV_ORCHESTRATOR_GLOBAL_CUSTOM_STATE_CHANGE_UNIQUE,
+        )
+        .await
     }
 
     async fn get_publication(&self, query: &UnitQuery) -> SdvResult<Arc<dyn Publication>> {

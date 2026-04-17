@@ -17,4 +17,3 @@
 output_path: ".."
 dependency_catalog_paths: "../../../vpm/stable/vsidl/"
 dependency_catalog_paths: "../../engine/stable/vsidl/"
-vsidlc_gen_args: "--target-api pdk29"
