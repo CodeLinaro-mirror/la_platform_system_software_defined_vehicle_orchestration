@@ -36,7 +36,7 @@ rust_defaults {
         "libbinder_rs",
         "libsdv_comms_rs",
         "libanyhow",
-        "libsdv_dump",
+        "libsdv_debug_utils",
         "libsdv_comms_ctx_impl",
         "libregex",
         "libcom_android_sdv_orchestrator_custom_state_service_rpc_rs",

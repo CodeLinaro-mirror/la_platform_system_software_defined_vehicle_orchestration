@@ -117,7 +117,7 @@ impl OrchStateSubscriber {
     /// Creates a new StatesClientSubscriber using the given sender to notify of new modes updates.
     pub fn new(
         update_sender: Sender<Arc<StateUpdateRequest>>,
-        dm: Arc<sdv_dump::DumpManager>,
+        dm: Arc<sdv_debug_utils::DebugManager>,
     ) -> Self {
         if let Err(ref err) = sdv_comms_ctx::wait_for_agents() {
             // If we could not wait for agents, orch will panic on ContextRef creation with a generic error.

@@ -43,7 +43,7 @@ use mockall::automock;
 use persistent_binder::{BinderConnectionManager, PersistentBinderConnection};
 use protobuf::well_known_types::timestamp::Timestamp;
 use rustutils::android::system_properties::{self, read};
-use sdv_dump::DumpBinderConnection;
+use sdv_debug_utils::DebugBinderConnection;
 use sdv_orch_dist_config::evaluator::Evaluator;
 use sdv_orchestration_common::mode::{Mode, UpdateEvent};
 use sdv_status_rs::SdvResult;
@@ -80,8 +80,8 @@ impl Agent {
                 new_listener_sender.clone(),
                 tokio::runtime::Handle::current(),
             )?;
-        let dm: Arc<sdv_dump::DumpManager> =
-            DumpBinderConnection::initialize(DUMP_REPORT_TITLE, BINDER_TAG);
+        let dm: Arc<sdv_debug_utils::DebugManager> =
+            DebugBinderConnection::initialize(DUMP_REPORT_TITLE, BINDER_TAG);
         dm.set_agent_state("See orchestrator state below.");
         let orch_config_property = read(ORCH_CONFIG_ENV);
         let config: Option<String>;

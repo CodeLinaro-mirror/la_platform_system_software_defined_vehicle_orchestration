@@ -46,7 +46,7 @@ rust_defaults {
         "libsdv_status_rs",
         "libsdv_vpm_api",
         "google.sdv.vpm-V1-rust",
-        "libsdv_dump",
+        "libsdv_debug_utils",
     ],
 }
 

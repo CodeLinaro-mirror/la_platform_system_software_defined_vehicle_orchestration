@@ -26,7 +26,7 @@ use persistent_binder::BinderConnectionManager;
 use log::{debug, error, info, warn};
 use protobuf::well_known_types::timestamp::Timestamp;
 use rustutils::android::system_properties;
-use sdv_dump::DumpStateReporter;
+use sdv_debug_utils::DumpStateReporter;
 use sdv_orch_dist_config::evaluator::Evaluator;
 use sdv_orchestration_common::fqin::Fqin;
 use google_sdv_identity::aidl::google::sdv::identity::ServiceFqin::ServiceFqin;

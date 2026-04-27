@@ -24,7 +24,7 @@ use google_sdv_lifecycle_manager::aidl::google::sdv::lifecycle::ILifecycleManage
 use log::{debug, info, warn};
 use persistent_binder::BinderConnectionManager;
 use rustutils::android::system_properties;
-use sdv_dump::DumpStateReporter;
+use sdv_debug_utils::DumpStateReporter;
 use sdv_orchestration_common::fqin::Fqin;
 use sdv_orchestration_common::mode::UpdateEvent::StateChange;
 use sdv_orchestration_common::mode::{Mode, UpdateEvent};
@@ -412,7 +412,7 @@ impl OrchestratorStateUpdatesHandler {
     pub async fn new(
         observer: Arc<dyn StatesUpdateHandler + Send>,
         custom_modes: Arc<Mutex<HashMap<Fqin, HashSet<String>>>>,
-        dm: Arc<sdv_dump::DumpManager>,
+        dm: Arc<sdv_debug_utils::DebugManager>,
         process_dump_info: Arc<Mutex<Option<String>>>,
         lm_connection: Arc<dyn BinderConnectionManager<dyn ILifecycleManager>>,
     ) -> Self {
@@ -439,7 +439,7 @@ impl OrchestratorStateUpdatesHandler {
 
     async fn set_up_states_handler(
         observer: Arc<dyn StatesUpdateHandler + Send>,
-        dm: Option<Arc<sdv_dump::DumpManager>>,
+        dm: Option<Arc<sdv_debug_utils::DebugManager>>,
         process_dump_info: Arc<Mutex<Option<String>>>,
         lm_connection: Arc<dyn BinderConnectionManager<dyn ILifecycleManager>>,
     ) -> (Sender<Arc<StateUpdateRequest>>, Arc<OrchStateDumper>) {

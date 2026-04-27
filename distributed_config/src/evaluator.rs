@@ -21,7 +21,7 @@ use crate::orchestration_state::OrchestrationState;
 use chrono::{DateTime, Utc};
 use log::{info, warn};
 use protobuf::well_known_types::timestamp::Timestamp;
-use sdv_dump::DumpStateReporter;
+use sdv_debug_utils::DumpStateReporter;
 use sdv_orchestration_common::fqin::Fqin;
 use sdv_orchestration_common::instance_state::InstanceState;
 use sdv_orchestration_common::mode::Mode;
