@@ -16,58 +16,59 @@
 //! Contains the VSIDL VPM implementation, implementing the StatesClientSubscriber
 //! trait and informing listeners of new VPM updates.
 
-use crate::states::custom_modes::CustomModesHandler;
-use crate::states::orchestration_comms::{OrchestrationComms, ServiceUnitChangeEvent};
-use crate::states::states_subscriber_interface::StateUpdateRequest;
-use crate::states::states_subscriber_interface::StatesClientSubscriber;
-use crate::states::ORCH_POWER_READY_PROP;
-use crate::states::ORCH_VEHICLE_READY_PROP;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex},
+};
+
 use async_trait::async_trait;
-use binder::Status;
-use binder::Strong;
+use binder::{Status, Strong};
 use binder_tokio::TokioRuntime;
 use futures::StreamExt;
-use google_sdv_vpm::aidl::google::sdv::vpm::IPowerStateClientApi::{
-    BpPowerStateClientApi, IPowerStateClientApi,
+use google_sdv_vpm::{
+    aidl::google::sdv::vpm::{
+        IPowerStateClientApi::{BpPowerStateClientApi, IPowerStateClientApi},
+        IPowerStateReportListener::{
+            BnPowerStateReportListener, IPowerStateReportListener,
+            IPowerStateReportListenerAsyncServer,
+        },
+        PowerStateReport::PowerStateReport,
+    },
+    binder,
+    binder::BinderFeatures,
 };
-use google_sdv_vpm::aidl::google::sdv::vpm::IPowerStateReportListener::{
-    BnPowerStateReportListener, IPowerStateReportListener, IPowerStateReportListenerAsyncServer,
-};
-use google_sdv_vpm::aidl::google::sdv::vpm::PowerStateReport::PowerStateReport;
-use google_sdv_vpm::binder;
-use google_sdv_vpm::binder::BinderFeatures;
 use log::{debug, error, info, warn};
 use mockall::automock;
 use persistent_binder::{BinderConnectionManager, PersistentBinderConnection};
 use rustutils::android::system_properties;
-use sdv_comms::id::ServiceFqin;
-use sdv_comms::sd::UnitNameDiscoveryArgs;
-use sdv_comms::ContextRef;
-use sdv_mw_rs_comms::SubscribeOptions;
-use sdv_mw_rs_comms::UnitName;
-use sdv_mw_rs_comms::UnitQuery;
+use sdv_comms::{ContextRef, id::ServiceFqin, sd::UnitNameDiscoveryArgs};
+use sdv_mw_rs_comms::{Communicate, SubscribeOptions, UnitName, UnitQuery};
 use sdv_mw_rs_sdv_comms::SdvComms;
-use sdv_orchestration_common::fqin::Fqin;
-use sdv_orchestration_common::mode::{Mode, UpdateEvent::StateChange};
-use sdv_orchestration_common::vpm_states::power_state_to_string;
-use sdv_orchestration_common::vpm_states::vehicle_state_to_string;
-use sdv_status_rs::SdvResult;
-use sdv_status_rs::SdvStatus;
-use sdv_status_rs::SdvStatusCode;
+use sdv_orchestration_common::{
+    fqin::Fqin,
+    mode::{Mode, UpdateEvent::StateChange},
+    vpm_states::{power_state_to_string, vehicle_state_to_string},
+};
+use sdv_status_rs::{SdvResult, SdvStatus, SdvStatusCode};
 use sdv_vpm_api::vehicle::VehicleStateChange;
-use std::collections::HashMap;
-use std::collections::HashSet;
-use std::sync::Arc;
-use std::sync::Mutex;
-use tokio::runtime::Handle;
-use tokio::sync::mpsc::channel;
-use tokio::sync::mpsc::Sender;
-use tokio::sync::oneshot;
-use tokio::sync::Mutex as AsyncMutex;
-use tokio::sync::Notify;
-use tokio::time::{sleep, Duration};
+use tokio::{
+    runtime::Handle,
+    sync::{
+        Mutex as AsyncMutex, Notify,
+        mpsc::{Sender, channel},
+        oneshot,
+    },
+    time::{Duration, sleep},
+};
 use tokio_util::sync::CancellationToken;
-use tracing::{event, instrument, Level};
+use tracing::{Level, event, instrument};
+
+use crate::states::{
+    ORCH_POWER_READY_PROP, ORCH_VEHICLE_READY_PROP,
+    custom_modes::CustomModesHandler,
+    orchestration_comms::{OrchestrationComms, ServiceUnitChangeEvent},
+    states_subscriber_interface::{StateUpdateRequest, StatesClientSubscriber},
+};
 
 const VPM_SYSTEM_SERVICE_BUNDLE_NAME: &str = "VpmSystemServiceBundle";
 const VPM_SYSTEM_SERVICE_PACKAGE_NAME: &str = "com.android.sdv.vpm";
@@ -107,6 +108,7 @@ pub struct OrchStateSubscriber {
     context_ref: ContextRef,
     vpm_connection: Arc<dyn BinderConnectionManager<dyn IPowerStateClientApi>>,
     orch_comms: Arc<dyn OrchestrationComms>,
+    comms: Arc<dyn Communicate>,
     power_state_reporter: Arc<dyn PowerStateReporter>,
     // We only subscribe to vehicle modes in the same VM so we just need to keep track of same vm subscription
     vehicle_subscription_state: Arc<(AsyncMutex<bool>, Notify)>,
@@ -140,6 +142,7 @@ impl OrchStateSubscriber {
         let (subscription_lock, notify) = (AsyncMutex::new(false), Notify::new());
         Self::new_with(
             update_sender,
+            comms.clone(),
             comms,
             context_ref,
             Arc::new(VpmPowerStateReporter::default()),
@@ -149,9 +152,11 @@ impl OrchStateSubscriber {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn new_with(
         update_sender: Sender<Arc<StateUpdateRequest>>,
         orch_comms: Arc<dyn OrchestrationComms>,
+        comms: Arc<dyn Communicate>,
         context_ref: ContextRef,
         power_state_reporter: Arc<dyn PowerStateReporter>,
         polling_time: Duration,
@@ -163,6 +168,7 @@ impl OrchStateSubscriber {
             context_ref,
             vpm_connection,
             orch_comms,
+            comms,
             power_state_reporter,
             vehicle_subscription_state,
             polling_time,
@@ -204,12 +210,16 @@ impl OrchStateSubscriber {
                 // is triggered.
                 // We should not return an error so we stay consistent of how we treat cancellations in onPowerStateReportChanged.
                 if cancel_token.is_cancelled() {
-                    debug!("Channel to notify VPM of finished transition was closed as part of a power transition cancellation.");
+                    debug!(
+                        "Channel to notify VPM of finished transition was closed as part of a power transition cancellation."
+                    );
                     Ok(())
                 } else {
                     Err(Status::new_service_specific_error_str(
                         binder::StatusCode::FAILED_TRANSACTION as i32,
-                        Some("Failed to notify vpm of finished power transition: channel was closed.")
+                        Some(
+                            "Failed to notify vpm of finished power transition: channel was closed.",
+                        ),
                     ))
                 }
             }
@@ -411,13 +421,13 @@ impl StatesClientSubscriber for OrchStateSubscriber {
 
             while let Some(unit_change_event) = service_unit_change_receiver.recv().await {
                 match unit_change_event {
-                    ServiceUnitChangeEvent::Registered(_) => {
+                    ServiceUnitChangeEvent::Registered => {
                         let (lock, notify) = &*self.vehicle_subscription_state;
                         let mut is_registered = lock.lock().await;
                         *is_registered = true;
                         notify.notify_waiters();
                     }
-                    ServiceUnitChangeEvent::Unregistered(_) => {
+                    ServiceUnitChangeEvent::Unregistered => {
                         let (lock, notify) = &*self.vehicle_subscription_state;
                         let mut is_registered = lock.lock().await;
                         *is_registered = false;
@@ -425,7 +435,9 @@ impl StatesClientSubscriber for OrchStateSubscriber {
                     }
                 }
             }
-            error!("Service unit registration listener was terminated. No more active vehicle subscription.");
+            error!(
+                "Service unit registration listener was terminated. No more active vehicle subscription."
+            );
             handle.abort();
         } else {
             error!("Failed to create unit discovery args for vehicle modes subscription.");
@@ -441,9 +453,12 @@ impl StatesClientSubscriber for OrchStateSubscriber {
         &self,
         custom_modes_allowed: Arc<Mutex<HashMap<Fqin, HashSet<String>>>>,
     ) -> SdvResult<()> {
-        let comms_clone = self.orch_comms.clone();
-        CustomModesHandler::new(custom_modes_allowed, self.update_sender.clone(), comms_clone)
-            .await;
+        CustomModesHandler::new(
+            custom_modes_allowed,
+            self.update_sender.clone(),
+            self.comms.clone(),
+        )
+        .await;
         Ok(())
     }
 
@@ -563,6 +578,7 @@ mod tests {
     use named_lock::NamedLock;
     use persistent_binder::MockBinderConnectionManager;
     use sdv_comms::id::ServiceFqin;
+    use sdv_mw_rs_comms_mocks::MockCommunicate;
     use sdv_orch_test_mocks::vehicle_modes_publication::*;
     use sdv_orchestration_common::mode::Mode::{Power, Vehicle};
     use sdv_vpm_api::vehicle::VpmVehicleState;
@@ -582,6 +598,7 @@ mod tests {
         let subscriber = OrchStateSubscriber::new_with(
             sender,
             Arc::new(mock_orch_comms),
+            Arc::new(MockCommunicate::default()),
             context_ref,
             Arc::new(MockPowerStateReporter::default()),
             Duration::ZERO,
@@ -631,6 +648,7 @@ mod tests {
         let subscriber = OrchStateSubscriber::new_with(
             sender,
             Arc::new(mock_orch_comms),
+            Arc::new(MockCommunicate::default()),
             context_ref,
             Arc::new(MockPowerStateReporter::default()),
             Duration::ZERO,
@@ -669,6 +687,7 @@ mod tests {
         let subscriber = OrchStateSubscriber::new_with(
             sender,
             Arc::new(mock_orch_comms),
+            Arc::new(MockCommunicate::default()),
             context_ref,
             Arc::new(MockPowerStateReporter::default()),
             Duration::ZERO,
@@ -761,12 +780,7 @@ mod tests {
                 tokio::spawn(async move {
                     unit_change_sender_clone.lock().await.replace(sender_clone.clone());
                     // First registered event
-                    let res = sender_clone
-                        .send(ServiceUnitChangeEvent::Registered(ServiceUnitIdentity {
-                            name: "service-unit-name".to_string(),
-                            fqin: get_fqin("fake-publisher"),
-                        }))
-                        .await;
+                    let res = sender_clone.send(ServiceUnitChangeEvent::Registered).await;
                     assert!(res.is_ok());
                 });
                 Ok(())
@@ -778,6 +792,7 @@ mod tests {
         let subscriber = OrchStateSubscriber::new_with(
             sender,
             Arc::new(mock_orch_comms),
+            Arc::new(MockCommunicate::default()),
             context_ref,
             Arc::new(MockPowerStateReporter::default()),
             Duration::ZERO,
@@ -823,10 +838,7 @@ mod tests {
             .await
             .as_ref()
             .unwrap()
-            .send(ServiceUnitChangeEvent::Registered(ServiceUnitIdentity {
-                name: "service-unit-name".to_string(),
-                fqin: get_fqin("fake-publisher"),
-            }))
+            .send(ServiceUnitChangeEvent::Registered)
             .await;
         assert!(res.is_ok());
         // Wait for the registration to be notified and task completion.
@@ -864,6 +876,7 @@ mod tests {
         let subscriber = OrchStateSubscriber::new_with(
             sender,
             Arc::new(mock_orch_comms),
+            Arc::new(MockCommunicate::default()),
             context_ref,
             Arc::new(MockPowerStateReporter::default()),
             Duration::ZERO,
@@ -926,12 +939,7 @@ mod tests {
                 tokio::spawn(async move {
                     unit_change_sender_clone.lock().await.replace(sender_clone.clone());
                     // Register the custom mode publisher for the test so it can be observed using MW
-                    let res = sender_clone
-                        .send(ServiceUnitChangeEvent::Registered(ServiceUnitIdentity {
-                            name: "service-unit-name".to_string(),
-                            fqin: get_fqin("fake-publisher"),
-                        }))
-                        .await;
+                    let res = sender_clone.send(ServiceUnitChangeEvent::Registered).await;
                     assert!(res.is_ok());
                 });
                 Ok(())
@@ -943,6 +951,7 @@ mod tests {
         let subscriber = OrchStateSubscriber::new_with(
             sender,
             Arc::new(mock_orch_comms),
+            Arc::new(MockCommunicate::default()),
             context_ref,
             Arc::new(MockPowerStateReporter::default()),
             Duration::ZERO,
@@ -966,10 +975,7 @@ mod tests {
             .await
             .as_ref()
             .unwrap()
-            .send(ServiceUnitChangeEvent::Unregistered(ServiceUnitIdentity {
-                name: "service-unit-name".to_string(),
-                fqin: get_fqin("fake-publisher"),
-            }))
+            .send(ServiceUnitChangeEvent::Unregistered)
             .await;
         assert!(res.is_ok());
         // Wait until the unregistered was received
@@ -1005,6 +1011,7 @@ mod tests {
         let subscriber = OrchStateSubscriber::new_with(
             sender,
             Arc::new(mock_orch_comms),
+            Arc::new(MockCommunicate::default()),
             context_ref,
             Arc::new(MockPowerStateReporter::default()),
             Duration::ZERO,
@@ -1051,6 +1058,7 @@ mod tests {
         let subscriber = OrchStateSubscriber::new_with(
             sender,
             Arc::new(mock_orch_comms),
+            Arc::new(MockCommunicate::default()),
             context_ref,
             Arc::new(MockPowerStateReporter::default()),
             Duration::ZERO,
@@ -1081,6 +1089,7 @@ mod tests {
         let subscriber = OrchStateSubscriber::new_with(
             sender,
             Arc::new(mock_orch_comms),
+            Arc::new(MockCommunicate::default()),
             context_ref,
             Arc::new(MockPowerStateReporter::default()),
             Duration::ZERO,
@@ -1105,6 +1114,7 @@ mod tests {
         let subscriber = OrchStateSubscriber::new_with(
             sender,
             Arc::new(mock_orch_comms),
+            Arc::new(MockCommunicate::default()),
             context_ref,
             Arc::new(MockPowerStateReporter::default()),
             Duration::ZERO,
@@ -1145,6 +1155,7 @@ mod tests {
         let subscriber = OrchStateSubscriber::new_with(
             sender,
             Arc::new(mock_orch_comms),
+            Arc::new(MockCommunicate::default()),
             context_ref,
             Arc::new(mock_power_state_reporter),
             Duration::ZERO,
@@ -1195,6 +1206,7 @@ mod tests {
         let subscriber = OrchStateSubscriber::new_with(
             sender,
             Arc::new(mock_orch_comms),
+            Arc::new(MockCommunicate::default()),
             context_ref,
             Arc::new(mock_power_state_reporter),
             Duration::ZERO,
@@ -1253,6 +1265,7 @@ mod tests {
         let subscriber = OrchStateSubscriber::new_with(
             sender,
             Arc::new(mock_orch_comms),
+            Arc::new(MockCommunicate::default()),
             context_ref,
             Arc::new(mock_power_state_reporter),
             Duration::ZERO,
@@ -1299,6 +1312,7 @@ mod tests {
         let subscriber = OrchStateSubscriber::new_with(
             sender,
             Arc::new(mock_orch_comms),
+            Arc::new(MockCommunicate::default()),
             context_ref,
             Arc::new(mock_power_state_reporter),
             Duration::ZERO,
@@ -1355,6 +1369,7 @@ mod tests {
         let subscriber = OrchStateSubscriber::new_with(
             sender,
             Arc::new(mock_orch_comms),
+            Arc::new(MockCommunicate::default()),
             context_ref,
             Arc::new(mock_power_state_reporter),
             Duration::ZERO,
@@ -1396,6 +1411,7 @@ mod tests {
         let subscriber = OrchStateSubscriber::new_with(
             sender,
             Arc::new(mock_orch_comms),
+            Arc::new(MockCommunicate::default()),
             context_ref,
             Arc::new(mock_power_state_reporter),
             Duration::ZERO,
@@ -1432,6 +1448,7 @@ mod tests {
         let subscriber = OrchStateSubscriber::new_with(
             sender,
             Arc::new(mock_orch_comms),
+            Arc::new(MockCommunicate::default()),
             context_ref,
             Arc::new(mock_power_state_reporter),
             Duration::ZERO,
@@ -1506,13 +1523,7 @@ mod tests {
                 let sender_clone = sender.clone();
                 tokio::spawn(async move {
                     // Register the vehicle mode publisher for the test so it can be observed using MW
-                    let fqin = get_fqin("fake-instance");
-                    let res = sender_clone
-                        .send(ServiceUnitChangeEvent::Registered(ServiceUnitIdentity {
-                            name: "service-vehicle".to_string(),
-                            fqin,
-                        }))
-                        .await;
+                    let res = sender_clone.send(ServiceUnitChangeEvent::Registered).await;
                     assert!(res.is_ok());
                 });
                 Ok(())
@@ -1521,8 +1532,8 @@ mod tests {
         sender_wrapper
     }
 
-    fn get_mock_orch_comms(
-    ) -> (MockOrchestrationComms, MockPublisher<VehicleStateChange>, Arc<Mutex<MockMessageQueue>>)
+    fn get_mock_orch_comms()
+    -> (MockOrchestrationComms, MockPublisher<VehicleStateChange>, Arc<Mutex<MockMessageQueue>>)
     {
         let mut mock_orch_comms = MockOrchestrationComms::default();
         let (sender, recv) = channel::<()>(1);

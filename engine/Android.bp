@@ -53,6 +53,7 @@ rust_test {
         "google.sdv.identity-V2-rust",
         "libnamed_lock",
         "libsdv_orch_test_mocks",
+        "libsdv_mw_rs_comms_mocks",
     ],
     ld_flags: ["-Wl,--no-as-needed"],
     test_options: {

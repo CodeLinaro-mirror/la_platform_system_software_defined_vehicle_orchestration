@@ -17,37 +17,36 @@
 //! service bundles, which are then propagated and consumed by the orchestrators through pub/sub.
 //! Uses MW generated bundles for RPC and DT.
 
-use crate::states::orchestration_comms::{OrchestrationComms, ServiceUnitChangeEvent};
-use crate::states::states_subscriber_interface::StateUpdateRequest;
-use dashmap::DashMap;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex},
+};
+
 use futures::StreamExt;
 use lazy_static::lazy_static;
 use log::{debug, error, info, warn};
-use mockall::automock;
-use regex::Error as RegexError;
-use regex::Regex;
-use sdv_comms::id::ServiceFqin;
-use sdv_comms::sd::UnitType;
-use sdv_mw_rs_com_android_sdv_orchestrator_orchestrator_service_bundle::OrchestratorServiceBundle;
-use sdv_mw_rs_comms::Publisher;
-use sdv_mw_rs_comms::{SubscribeOptions, UnitName, UnitQuery};
-use sdv_orch_api_stable::global_custom_modes::GlobalCustomStateChange;
-use sdv_orch_api_stable::local_custom_modes::{SetCustomStateRequest, SetCustomStateResponse};
-use sdv_orchestration_common::fqin::Fqin;
-use sdv_orchestration_common::mode::{Mode, UpdateEvent::StateChange};
-use sdv_status_rs::SdvResult;
-use sdv_status_rs::SdvStatus;
-use sdv_status_rs::SdvStatusCode;
-use std::collections::HashMap;
-use std::collections::HashSet;
-use std::sync::Arc;
-use std::sync::Mutex;
-use tokio::sync::mpsc::{channel, Receiver, Sender};
-use tokio::time::sleep;
-use tokio::time::Duration;
+use regex::{Error as RegexError, Regex};
+use sdv_mw_rs_com_android_sdv_orchestrator_orchestrator_service_bundle::{
+    OrchestratorServiceBundle, PublisherDescriptors, SubscriberDescriptors,
+};
+use sdv_mw_rs_comms::{Availability, Communicate, Publisher, SubscribeOptions};
+use sdv_orch_api_stable::{
+    global_custom_modes::GlobalCustomStateChange,
+    local_custom_modes::{SetCustomStateRequest, SetCustomStateResponse},
+};
+use sdv_orchestration_common::{
+    fqin::Fqin,
+    mode::{Mode, UpdateEvent::StateChange},
+};
+use sdv_status_rs::{SdvResult, SdvStatus, SdvStatusCode};
+use tokio::{
+    sync::mpsc::{Receiver, Sender, channel},
+    time::Duration,
+};
 use tokio_util::sync::CancellationToken;
 use tracing::event;
-use tracing::Level;
+
+use crate::states::states_subscriber_interface::StateUpdateRequest;
 
 lazy_static! {
     /// Custom mode name and value must be a string that can not be longer than 56 characters and
@@ -57,28 +56,9 @@ lazy_static! {
 }
 const POLLING_TIME: Duration = Duration::from_millis(100);
 
-/// Used to mock in tests the pubsub publisher from mw library.
-#[automock]
-trait OrchServiceBundle: Send {
-    fn get_custom_modes_publisher(&mut self) -> Option<Publisher<GlobalCustomStateChange>>;
-}
-
-pub(crate) struct OrchestratorBundleWrapper {
-    // Hold the OrchestratorServiceBundle to ensure it isn't dropped, keeping its
-    // associated RPC server alive.
-    pub(crate) _bundle: OrchestratorServiceBundle,
-    pub(crate) publisher: Option<Publisher<GlobalCustomStateChange>>,
-}
-
-impl OrchServiceBundle for OrchestratorBundleWrapper {
-    fn get_custom_modes_publisher(&mut self) -> Option<Publisher<GlobalCustomStateChange>> {
-        self.publisher.take()
-    }
-}
-
-#[derive(Clone)]
 /// Creates an RPC server that listens to custom modes updates and then propagates (and consumes) them
 /// with pub/sub. Once a value is received through DT, it forwards the value to the listener.
+#[derive(Clone)]
 pub(crate) struct CustomModesHandler {
     custom_modes: Arc<Mutex<HashMap<Fqin, HashSet<String>>>>,
     sender: Sender<SetCustomStateRequest>,
@@ -171,43 +151,43 @@ impl CustomModesHandler {
     pub async fn new(
         custom_modes: Arc<Mutex<HashMap<Fqin, HashSet<String>>>>,
         update_sender: Sender<Arc<StateUpdateRequest>>,
-        orchestration_comms: Arc<dyn OrchestrationComms>,
+        comms: Arc<dyn Communicate>,
     ) -> CustomModesHandler {
         let (sender, receiver) = channel::<SetCustomStateRequest>(1);
         let handler = Self { custom_modes, sender };
         let server: Arc<CustomModesHandler> = Arc::new(handler.clone());
-        let orch_bundle = orchestration_comms.get_orch_service_bundle((server,)).await;
-        let publisher = orchestration_comms.get_custom_modes_publisher().await;
+        let orch_bundle = OrchestratorServiceBundle::builder()
+            .set_comms(comms.clone())
+            .set_server_com_android_sdv_orchestrator_custom_state_service(server)
+            .build()
+            .await;
 
-        let wrapped_bundle = match (orch_bundle, publisher) {
-            (Ok(bundle), Ok(publ)) => {
-                Ok(Box::new(OrchestratorBundleWrapper { _bundle: bundle, publisher: Some(publ) })
-                    as Box<dyn OrchServiceBundle>)
-            }
-            (Err(e), _) => Err(e),
-            (_, Err(e)) => Err(e),
-        };
-
-        Self::set_up_custom_modes(
-            update_sender,
-            wrapped_bundle,
-            receiver,
-            orchestration_comms,
-            Arc::new(DashMap::new()),
-            POLLING_TIME,
+        let publisher = sdv_mw_clientlib::create_publisher(
+            comms.as_ref(),
+            PublisherDescriptors::<GlobalCustomStateChange>::COM_ANDROID_SDV_ORCHESTRATOR_GLOBAL_CUSTOM_STATE_CHANGE_UNIQUE,
         )
         .await;
+
+        let bundle = match orch_bundle {
+            Ok(bundle) => Some(bundle),
+            Err(err) => {
+                error!("Failed to create OrchestratorServiceBundle for custom modes: {err:?}");
+                None
+            }
+        };
+
+        Self::set_up_custom_modes(update_sender, publisher, receiver, comms, POLLING_TIME, bundle)
+            .await;
 
         handler
     }
 
     #[cfg(test)]
-    async fn new_with_bundle(
+    async fn new_with_publisher(
         custom_modes: Arc<Mutex<HashMap<Fqin, HashSet<String>>>>,
         update_sender: Sender<Arc<StateUpdateRequest>>,
-        orchestration_comms: Arc<dyn OrchestrationComms>,
-        bundle: SdvResult<Box<dyn OrchServiceBundle>>,
-        custom_mode_subscriptions: Arc<DashMap<String, Arc<CancellationToken>>>,
+        comms: Arc<dyn Communicate>,
+        publisher: SdvResult<Publisher<GlobalCustomStateChange>>,
     ) -> Self {
         let (custom_state_request_sender, custom_state_request_receiver) =
             channel::<SetCustomStateRequest>(1);
@@ -216,11 +196,11 @@ impl CustomModesHandler {
 
         Self::set_up_custom_modes(
             update_sender,
-            bundle,
+            publisher,
             custom_state_request_receiver,
-            orchestration_comms,
-            custom_mode_subscriptions,
+            comms,
             Duration::ZERO,
+            None,
         )
         .await;
 
@@ -229,205 +209,109 @@ impl CustomModesHandler {
 
     async fn set_up_custom_modes(
         update_sender: Sender<Arc<StateUpdateRequest>>,
-        orch_bundle: SdvResult<Box<dyn OrchServiceBundle>>,
+        publisher: SdvResult<Publisher<GlobalCustomStateChange>>,
         receiver: Receiver<SetCustomStateRequest>,
-        orchestration_comms: Arc<dyn OrchestrationComms>,
-        custom_mode_subscriptions: Arc<DashMap<String, Arc<CancellationToken>>>,
+        comms: Arc<dyn Communicate>,
         polling_time: Duration,
+        bundle: Option<OrchestratorServiceBundle>,
     ) {
-        let orch_comms_clone = orchestration_comms.clone();
+        let comms_clone = comms.clone();
+        let is_subscribed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         tokio::spawn(async move {
-            subscribe_to_custom_modes(
-                update_sender,
-                orch_comms_clone,
-                custom_mode_subscriptions,
-                polling_time,
-            )
-            .await;
+            subscribe_to_custom_modes(update_sender, comms_clone, is_subscribed, polling_time)
+                .await;
         });
 
-        if let Ok(bundle) = orch_bundle {
+        if let Ok(publ) = publisher {
             tokio::spawn(async move {
-                wait_for_mode_update(bundle, receiver).await;
+                wait_for_mode_update(publ, receiver, bundle).await;
             });
-        } else if let Err(ref err) = orch_bundle {
-            error!("Failed to create subscriber for custom modes propagation {err:?}");
+        } else if let Err(ref err) = publisher {
+            error!("Failed to create publisher for custom modes propagation: {err:?}");
         }
     }
 }
 
 async fn wait_for_mode_update(
-    mut bundle: Box<dyn OrchServiceBundle>,
+    publisher: Publisher<GlobalCustomStateChange>,
     mut receiver: Receiver<SetCustomStateRequest>,
+    // Hold the OrchestratorServiceBundle to ensure it isn't dropped, keeping its
+    // associated RPC server alive.
+    _bundle: Option<OrchestratorServiceBundle>,
 ) {
-    match bundle.get_custom_modes_publisher() {
-        Some(publisher) => {
-            while let Some(custom_state_request) = receiver.recv().await {
-                event!(
-                    tracing::Level::INFO,
-                    "Propagating custom transition request to orchestrators {}",
-                    custom_state_request
-                );
-                let res = publisher.publish(&GlobalCustomStateChange {
-                    name: custom_state_request.mode.to_string(),
-                    value: custom_state_request.value.to_string(),
-                    timestamp: custom_state_request.timestamp,
-                    ..Default::default()
-                });
-                info!(
-                    "Propagated custom mode {:?} with value {:?} and with result {:?}",
-                    custom_state_request.mode, custom_state_request.value, res
-                );
-            }
-        }
-        _ => {
-            error!("Error creating custom mode publisher");
-        }
+    while let Some(custom_state_request) = receiver.recv().await {
+        event!(
+            tracing::Level::INFO,
+            "Propagating custom transition request to orchestrators {}",
+            custom_state_request
+        );
+        let res = publisher.publish(&GlobalCustomStateChange {
+            name: custom_state_request.mode.to_string(),
+            value: custom_state_request.value.to_string(),
+            timestamp: custom_state_request.timestamp,
+            ..Default::default()
+        });
+        info!(
+            "Propagated custom mode {:?} with value {:?} and with result {:?}",
+            custom_state_request.mode, custom_state_request.value, res
+        );
     }
 }
 
 async fn subscribe_to_custom_modes(
     update_sender: Sender<Arc<StateUpdateRequest>>,
-    orchestration_comms: Arc<dyn OrchestrationComms>,
-    custom_mode_subscriptions: Arc<DashMap<String, Arc<CancellationToken>>>,
+    comms: Arc<dyn Communicate>,
+    is_subscribed: Arc<std::sync::atomic::AtomicBool>,
     polling_time: Duration,
 ) {
-    match UnitType::builder()
-        .set_sdv_package_name("com.android.sdv.orchestrator")
-        .set_service_bundle_name("OrchestratorServiceBundle")
-        .set_unit_type_name("GlobalCustomStateChange")
-        .build()
-    {
-        Ok(unit_type) => {
-            let (sender, mut receiver) = channel::<ServiceUnitChangeEvent>(1);
-            let comms_clone = orchestration_comms.clone();
-            tokio::spawn(async move {
-                let res =
-                    comms_clone.subscribe_service_unit_change_by_type(sender, unit_type).await;
-                if let Err(err) = res {
-                    warn!("Error initialising Service discovery Manager for custom modes: {err:?}");
-                }
-            });
-            while let Some(unit_change_event) = receiver.recv().await {
-                match unit_change_event {
-                    ServiceUnitChangeEvent::Registered(service_identity) => {
-                        info!(
-                            "New custom mode publisher registered in vm {:?}",
-                            service_identity.fqin.get_sdv_vm_name()
-                        );
-                        handle_individual_subscription(
-                            service_identity.name,
-                            service_identity.fqin,
-                            orchestration_comms.clone(),
-                            update_sender.clone(),
-                            Arc::clone(&custom_mode_subscriptions),
-                            polling_time,
-                        );
+    // TODO(b/464275789): Remove polling for custom modes registration once support for subscribing
+    // without available publisher is added.
+    let descriptor = SubscriberDescriptors::<GlobalCustomStateChange>::COM_ANDROID_SDV_ORCHESTRATOR_GLOBAL_CUSTOM_STATE_CHANGE_UNIQUE;
+    let availability_stream_res =
+        sdv_mw_clientlib::create_registration_event_stream(comms.as_ref(), descriptor).await;
+
+    match availability_stream_res {
+        Ok(mut availability_stream) => {
+            while let Some(availability) = availability_stream.next().await {
+                if availability == Availability::Available {
+                    info!("Global custom mode publisher registered");
+                    if !is_subscribed.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                        let update_sender_clone = update_sender.clone();
+                        let comms_clone = comms.clone();
+                        tokio::spawn(async move {
+                            loop {
+                                let observer_result = sdv_mw_clientlib::create_observer(
+                                    comms_clone.as_ref(),
+                                    descriptor,
+                                    &SubscribeOptions::default(),
+                                )
+                                .await;
+                                match observer_result {
+                                    Ok(observer) => {
+                                        info!("Successfully subscribed for custom modes");
+                                        observe_publications_while_publisher_alive(
+                                            observer,
+                                            update_sender_clone.clone(),
+                                        )
+                                        .await;
+                                        info!("Custom mode publisher terminated. Retrying...");
+                                        tokio::time::sleep(polling_time).await;
+                                    }
+                                    Err(err) => {
+                                        warn!(
+                                            "Error subscribing to custom modes globally: {err:?}"
+                                        );
+                                        tokio::time::sleep(polling_time).await;
+                                    }
+                                }
+                            }
+                        });
                     }
-                    ServiceUnitChangeEvent::Unregistered(service_identity) => {
-                        let vm_name = service_identity.fqin.get_sdv_vm_name();
-                        info!("Custom mode publisher unregistered in vm {vm_name:?}");
-                        if let Some(entry) = custom_mode_subscriptions.get(vm_name) {
-                            entry.value().cancel();
-                        }
-                    }
                 }
             }
         }
-        _ => {
-            error!("Failed to create unit type for GlobalCustomStateChange");
-        }
-    }
-}
-
-#[allow(non_snake_case)]
-// The returned JoinHandle is used only in tests to verify that the spawned tasks exits on same scenarios.
-fn handle_individual_subscription(
-    unit_name: String,
-    fqin: ServiceFqin,
-    orchestration_comms: Arc<dyn OrchestrationComms>,
-    update_sender: Sender<Arc<StateUpdateRequest>>,
-    custom_mode_subscriptions: Arc<DashMap<String, Arc<CancellationToken>>>,
-    polling_time: Duration,
-) -> tokio::task::JoinHandle<()> {
-    let vm_name = fqin.get_sdv_vm_name().to_owned();
-    debug!("Subscribing to new Service Unit Definition with unit name {:?}, bundle name {:?}, package {:?} and vm {:?}",
-    unit_name,
-    fqin.get_service_bundle_name(),
-    fqin.get_sdv_package_name(),
-    vm_name.clone()
-    );
-
-    if let Some(entry) = custom_mode_subscriptions.get(&vm_name) {
-        // We should never encounter this case as it means we got two registrations without an unregistration in the middle.
-        // But in case we do, we proceed to cancel the previous subscription and start a new one.
-        if !entry.is_cancelled() {
-            warn!("Previous subscription for custom modes in vm {vm_name:?} is still active. Cancelling old subscription and creating a new one.");
-            entry.cancel();
-        }
-    }
-
-    // At this point there's either no entry or the existing one was cancelled. So we create a new subscription task.
-    let cancellation_token = Arc::new(CancellationToken::new());
-    custom_mode_subscriptions.insert(vm_name.clone(), cancellation_token.clone());
-
-    tokio::spawn(async move {
-        debug!("Starting new custom mode subscription for vm {vm_name:?}");
-        tokio::select! {
-            _ = start_custom_mode_subscription(
-                update_sender,
-                orchestration_comms,
-                &unit_name,
-                &vm_name,
-                polling_time,
-            ) => {
-                debug!("Custom mode subscription for vm {vm_name:?} finished.");
-            },
-            // When cancelled, the tokio::select will drop the executing task in the other branch so
-            // we don't need to worry about explicitly aborting the task to avoid leaked background tasks.
-            _ = cancellation_token.cancelled() => {
-                info!("Custom mode subscription for vm {vm_name:?} was cancelled.");
-            }
-        }
-    })
-}
-
-async fn start_custom_mode_subscription(
-    update_sender: Sender<Arc<StateUpdateRequest>>,
-    orchestration_comms: Arc<dyn OrchestrationComms>,
-    unit_name: &str,
-    vm_name: &str,
-    polling_time: Duration,
-) {
-    loop {
-        let observer_result =
-            create_observer(orchestration_comms.clone(), unit_name, vm_name).await;
-
-        match observer_result {
-            Ok(observer) => {
-                info!("Successfully subscribed for custom modes in vm {vm_name:?}");
-                let subscr_success_log = format!(
-                    "sdv_orchestration_agent custom subscription vm {vm_name} has started successfully"
-                );
-                info!("{subscr_success_log}");
-                tracing::event!(Level::DEBUG, subscr_success_log);
-
-                observe_publications_while_publisher_alive(observer, update_sender.clone()).await;
-                info!(
-                    "Custom mode publisher from vm {vm_name:} was terminated. Attempting to re-subscribe."
-                );
-
-                // We sleep a while before trying to resubscribe (in case of a problem with the cross-VM DT agent/interruption).
-                // The loop will attempt to re-create the observer.
-                // If publisher has unregistered, creation will fail as the token will be cancelled.
-                // If the publisher is still alive, it should succeed as DT queues the subscriptions.
-                sleep(polling_time).await;
-            }
-            Err(err) => {
-                // DT will not return an error as it will queue the request. This means we do not need to retry the connection.
-                warn!("Error subscribing to custom modes in vm {vm_name:?} with error {err:?}.");
-                return;
-            }
+        Err(err) => {
+            error!("Error initializing availability stream for custom modes: {err:?}");
         }
     }
 }
@@ -442,83 +326,50 @@ async fn observe_publications_while_publisher_alive(
     >,
     update_sender: Sender<Arc<StateUpdateRequest>>,
 ) {
-    while let Some(Ok(messages)) = observer.next().await {
-        debug!("Received new custom mode publication: {messages:?}");
-        for message in messages {
-            event!(tracing::Level::INFO, "Processing custom transition request {}", message);
-            let res = update_sender
-                .send(Arc::new(StateUpdateRequest {
-                    update_event: StateChange(
-                        Mode::Custom(message.name.clone()),
-                        message.value.clone(),
-                    ),
-                    state_notifier: Mutex::new(None),
-                    cancel_token: CancellationToken::new(),
-                    timestamp: message.timestamp.into_option(),
-                }))
-                .await;
-            if res.is_err() {
-                warn!(
-                    "Failed to send custom state update '{}' with value '{}'.",
-                    message.name, message.value
-                );
+    while let Some(observer_res) = observer.next().await {
+        match observer_res {
+            Ok(messages) => {
+                debug!("Received new custom mode publication: {messages:?}");
+                for message in messages {
+                    event!(
+                        tracing::Level::INFO,
+                        "Processing custom transition request {}",
+                        message
+                    );
+                    let res = update_sender
+                        .send(Arc::new(StateUpdateRequest {
+                            update_event: StateChange(
+                                Mode::Custom(message.name.clone()),
+                                message.value.clone(),
+                            ),
+                            state_notifier: Mutex::new(None),
+                            cancel_token: CancellationToken::new(),
+                            timestamp: message.timestamp.into_option(),
+                        }))
+                        .await;
+                    if res.is_err() {
+                        warn!(
+                            "Failed to send custom state update '{}' with value '{}'.",
+                            message.name, message.value
+                        );
+                    }
+                }
+            }
+            Err(err) => {
+                error!("Error in new custom mode publication: {:?}", err);
+                return;
             }
         }
-    }
-}
-
-async fn create_observer(
-    orchestration_comms: Arc<dyn OrchestrationComms>,
-    unit_name: &str,
-    vm_name: &str,
-) -> sdv_status_rs::SdvResult<
-    std::pin::Pin<
-        Box<
-            dyn futures::stream::Stream<
-                    Item = sdv_status_rs::SdvResult<Vec<GlobalCustomStateChange>>,
-                > + Send,
-        >,
-    >,
-> {
-    let publication = orchestration_comms
-        .get_publication(&UnitQuery::Name(
-            UnitName::builder()
-                .vm_name(vm_name)
-                .package_name("com.android.sdv.orchestrator")
-                .bundle_name("OrchestratorServiceBundle")
-                .service_unit_name(unit_name)
-                .build()?,
-        ))
-        .await;
-    if let Ok(public) = publication {
-        match public.observe(&SubscribeOptions::default()).await {
-            Ok(observer) => Ok(sdv_mw_rs_comms::observe::<GlobalCustomStateChange>(observer)),
-            _ => {
-                warn!("Failed to find publication observer");
-                Err(SdvStatus::with_message(
-                    SdvStatusCode::Unknown,
-                    "Error finding custom modes publication.",
-                ))
-            }
-        }
-    } else {
-        warn!("Failed to find publication observer");
-        Err(SdvStatus::with_message(
-            SdvStatusCode::Unknown,
-            "Error finding custom modes publication.",
-        ))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::states::orchestration_comms::MockOrchestrationComms;
-    use crate::states::orchestration_comms::ServiceUnitIdentity;
+    use crate::states::orchestration_comms::{MockOrchestrationComms, ServiceUnitIdentity};
     use com_android_sdv_orchestrator_custom_state_service_rpc::Interface;
     use futures::stream;
-    use protobuf::well_known_types::timestamp::Timestamp;
-    use protobuf::MessageField;
+    use protobuf::{MessageField, well_known_types::timestamp::Timestamp};
     use sdv_comms::id::ServiceFqin;
     use sdv_orch_test_mocks::custom_modes_publication::*;
     use sdv_orchestration_common::mode::Mode::Custom;
@@ -838,75 +689,6 @@ mod tests {
         assert!(result.is_err());
     }
 
-    #[tokio::test]
-    async fn test_should_cancel_subscription_when_subscribing_multiple_times() {
-        // GIVEN
-        let mock_publication_arc =
-            Arc::new(MockPublication::new(Arc::new(Mutex::new(MockMessageQueue::default()))));
-        let mut mock_orch_comms = MockOrchestrationComms::default();
-
-        // We use this channel to notify when the observer is trying to be created
-        let (registered_sender, mut registered_recv) = channel::<()>(1);
-
-        // THEN get_publication should have been called twice (once for each subscription)
-        mock_orch_comms.expect_get_publication().times(2).returning(move |_| {
-            let res = registered_sender.try_send(());
-            assert!(res.is_ok());
-            Ok(mock_publication_arc.clone())
-        });
-
-        let (update_sender, _) = channel::<Arc<StateUpdateRequest>>(1);
-        let custom_mode_subscriptions = Arc::new(DashMap::new());
-        let fqin = get_fqin("fake-publisher");
-        let orch_comms_arc = Arc::new(mock_orch_comms);
-
-        // Subscribe for the first time
-        let first_task_handle = handle_individual_subscription(
-            "service-unit-name".to_string(),
-            fqin.clone(),
-            orch_comms_arc.clone(),
-            update_sender.clone(),
-            custom_mode_subscriptions.clone(),
-            Duration::ZERO,
-        );
-
-        // Wait until the first subscription is active.
-        registered_recv.recv().await.expect("First subscription should be active");
-
-        let first_cancellation_token = custom_mode_subscriptions.get("vm").unwrap().clone();
-
-        // WHEN subscribing for the second time for the same VM
-        let second_task_handle = handle_individual_subscription(
-            "service-unit-name".to_string(),
-            fqin.clone(),
-            orch_comms_arc.clone(),
-            update_sender.clone(),
-            custom_mode_subscriptions.clone(),
-            Duration::ZERO,
-        );
-
-        // First token should have been cancelled when we subscribe for the second time.
-        // We don't need to add a delay or wait for the cancel because that is done synchronously in the
-        // handle_individual_subscription before spawing the new tokio task.
-        assert!(first_cancellation_token.is_cancelled());
-        // Wait until first task exits.
-        let result = tokio::time::timeout(Duration::from_secs(1), first_task_handle).await;
-        assert!(result.is_ok());
-        assert!(result.unwrap().is_ok());
-
-        // Now wait until the second subscription is active.
-        registered_recv.recv().await.expect("First subscription should be active");
-
-        // THEN the test should complete without panicking.
-        // We cancel the second task to allow the test to finish gracefully.
-        let token = custom_mode_subscriptions.get("vm").unwrap().clone();
-        token.cancel();
-        // Wait until second task exits.
-        let result = tokio::time::timeout(Duration::from_secs(1), second_task_handle).await;
-        assert!(result.is_ok());
-        assert!(result.unwrap().is_ok());
-    }
-
     #[tokio::test(flavor = "multi_thread")]
     async fn test_should_subscribe_again_if_observer_dropped() {
         // GIVEN
@@ -949,105 +731,6 @@ mod tests {
         // THEN we should subscribe again
         let res = registered_recv.recv().await;
         assert!(res.is_some());
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn test_should_register_and_unregister_from_publisher() {
-        // GIVEN
-        let (mock_service_bundle, message_queue_arc) = get_mock_orch_bundle();
-        let mock_publication = MockPublication::new(message_queue_arc.clone());
-        let mut publication_recv = message_queue_arc.lock().unwrap().observe();
-        let mock_publication_arc = Arc::new(mock_publication.clone());
-        let mut mock_orch_comms = MockOrchestrationComms::default();
-
-        // We use this channel to notify when the observer is trying to be created
-        let (registered_sender, mut registered_recv) = channel::<()>(1);
-        let registered_sender_clone = registered_sender.clone();
-        // We only subscribe to the publisher once on initial registration.
-        // After we the observer gets dropped, we should have already unregistered so there should
-        // not be any other subscription made.
-        mock_orch_comms.expect_get_publication().times(1).returning(move |_| {
-            let registered_sender_clone = registered_sender_clone.clone();
-            tokio::spawn(async move {
-                let res = registered_sender_clone.send(()).await;
-                assert!(res.is_ok());
-            });
-            Ok(mock_publication_arc.clone())
-        });
-
-        // We intercept the sender to unregister later in the test
-        let unit_change_sender: Arc<AsyncMutex<Option<Sender<ServiceUnitChangeEvent>>>> =
-            Arc::new(AsyncMutex::new(None));
-        let unit_change_sender_clone = unit_change_sender.clone();
-        mock_orch_comms.expect_subscribe_service_unit_change_by_type().returning(
-            move |sender, _| {
-                let sender_clone = sender.clone();
-                let unit_change_sender_clone = unit_change_sender_clone.clone();
-                tokio::spawn(async move {
-                    unit_change_sender_clone.lock().await.replace(sender_clone.clone());
-                    // Register the custom mode publisher for the test so it can be observed using MW
-                    let res = sender_clone
-                        .send(ServiceUnitChangeEvent::Registered(ServiceUnitIdentity {
-                            name: "service-unit-name".to_string(),
-                            fqin: get_fqin("fake-publisher"),
-                        }))
-                        .await;
-                    assert!(res.is_ok());
-                });
-                Ok(())
-            },
-        );
-        let custom_subscription = Arc::new(DashMap::new());
-        let (update_sender, _) = channel::<Arc<StateUpdateRequest>>(1);
-        CustomModesHandler::new_with_bundle(
-            Default::default(),
-            update_sender,
-            Arc::new(mock_orch_comms),
-            Ok(Box::new(mock_service_bundle)),
-            custom_subscription.clone(),
-        )
-        .await;
-
-        // We need to wait until the observer was created to later drop it
-        let res = registered_recv.recv().await;
-        assert!(res.is_some());
-
-        // We unregister the publisher
-        let res = unit_change_sender
-            .lock()
-            .await
-            .as_ref()
-            .unwrap()
-            .send(ServiceUnitChangeEvent::Unregistered(ServiceUnitIdentity {
-                name: "service-unit-name".to_string(),
-                fqin: get_fqin("fake-publisher"),
-            }))
-            .await;
-        assert!(res.is_ok());
-        // Wait until the unregistered was received
-        let vm_name_to_check = "vm".to_string();
-        // Unregister should be fast, so we timeout and fail the test if it did not happen.
-        let timeout_duration = tokio::time::Duration::from_millis(500);
-        let wait_result = tokio::time::timeout(timeout_duration, async {
-            loop {
-                // Wait until the token was cancelled to indicate that the subscription ended.
-                if custom_subscription.get(&vm_name_to_check).unwrap().is_cancelled() {
-                    break;
-                }
-                tokio::time::sleep(tokio::time::Duration::from_millis(10)).await;
-            }
-        })
-        .await;
-        assert!(wait_result.is_ok());
-
-        // WHEN
-        // The stream gets closed if we drop all the senders
-        message_queue_arc.lock().unwrap().drop_stream();
-
-        // THEN
-        // The channel returns None if the channel has been closed
-        let next_item = publication_recv.next().await;
-        assert!(next_item.is_none());
     }
 
     #[tokio::test]
