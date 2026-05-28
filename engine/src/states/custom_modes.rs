@@ -397,7 +397,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn test_sending_invalid_custom_mode_name_should_return_error() {
         // GIVEN
-        let (publish_tx, subscribe_rx) = tokio::sync::mpsc::channel(10);
+        let (publish_tx, subscribe_rx) = tokio::sync::mpsc::unbounded_channel();
         let publisher = get_mock_publisher(publish_tx);
         let mock_comms = get_mock_comms(Some(subscribe_rx));
         let (update_sender, _) = channel::<Arc<StateUpdateRequest>>(1);
@@ -430,7 +430,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn test_sending_invalid_custom_mode_value_should_return_error() {
         // GIVEN
-        let (publish_tx, subscribe_rx) = tokio::sync::mpsc::channel(10);
+        let (publish_tx, subscribe_rx) = tokio::sync::mpsc::unbounded_channel();
         let publisher = get_mock_publisher(publish_tx);
         let mock_comms = get_mock_comms(Some(subscribe_rx));
         let (update_sender, _) = channel::<Arc<StateUpdateRequest>>(1);
@@ -467,7 +467,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn test_sending_custom_update_from_unauthorized_bundle_should_return_error() {
         // GIVEN
-        let (publish_tx, subscribe_rx) = tokio::sync::mpsc::channel(10);
+        let (publish_tx, subscribe_rx) = tokio::sync::mpsc::unbounded_channel();
         let publisher = get_mock_publisher(publish_tx);
         let mock_comms = get_mock_comms(Some(subscribe_rx));
         let (update_sender, _) = channel::<Arc<StateUpdateRequest>>(1);
@@ -500,7 +500,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn test_sending_custom_mode_should_succeed_and_propagate_value() {
         // GIVEN
-        let (publish_tx, subscribe_rx) = tokio::sync::mpsc::channel(10);
+        let (publish_tx, subscribe_rx) = tokio::sync::mpsc::unbounded_channel();
         let publisher = get_mock_publisher(publish_tx);
         let mock_comms = get_mock_comms(Some(subscribe_rx));
         let (update_sender, mut update_receiver) = channel::<Arc<StateUpdateRequest>>(1);
@@ -540,9 +540,9 @@ mod tests {
         let (update_sender, update_receiver) = channel::<Arc<StateUpdateRequest>>(1);
         let mode = "TEST_NO_OBSERVER".to_string();
         let config = get_config(mode.clone());
-        let (publish_tx, publish_rx) = tokio::sync::mpsc::channel(10);
+        let (publish_tx, publish_rx) = tokio::sync::mpsc::unbounded_channel();
         let publisher = get_mock_publisher(publish_tx);
-        let mut publication_recv = tokio_stream::wrappers::ReceiverStream::new(publish_rx);
+        let mut publication_recv = tokio_stream::wrappers::UnboundedReceiverStream::new(publish_rx);
 
         let mut mock_comms = get_mock_comms(None);
         mock_comms
@@ -583,9 +583,9 @@ mod tests {
         let mode = "TEST_FAIL_OBSERVER".to_string();
         let config = get_config(mode.clone());
 
-        let (publish_tx, publish_rx) = tokio::sync::mpsc::channel(10);
+        let (publish_tx, publish_rx) = tokio::sync::mpsc::unbounded_channel();
         let publisher = get_mock_publisher(publish_tx);
-        let mut publication_recv = tokio_stream::wrappers::ReceiverStream::new(publish_rx);
+        let mut publication_recv = tokio_stream::wrappers::UnboundedReceiverStream::new(publish_rx);
         let mut mock_comms = get_mock_comms(None);
         mock_comms
             .expect_create_message_stream()
@@ -686,8 +686,8 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn test_should_subscribe_again_if_observer_dropped() {
         // GIVEN
-        let (publish_tx1, subscribe_rx1) = tokio::sync::mpsc::channel(10);
-        let (_publish_tx2, subscribe_rx2) = tokio::sync::mpsc::channel(10);
+        let (publish_tx1, subscribe_rx1) = tokio::sync::mpsc::unbounded_channel();
+        let (_publish_tx2, subscribe_rx2) = tokio::sync::mpsc::unbounded_channel();
         let mut rx1_opt = Some(subscribe_rx1);
         let mut rx2_opt = Some(subscribe_rx2);
         let mut tx1_opt = Some(publish_tx1);
@@ -710,7 +710,7 @@ mod tests {
             } else {
                 rx2_opt.take().expect("create_message_stream called more than twice")
             };
-            let receiver_stream = tokio_stream::wrappers::ReceiverStream::new(receiver);
+            let receiver_stream = tokio_stream::wrappers::UnboundedReceiverStream::new(receiver);
             let pinned_stream: std::pin::Pin<
                 Box<
                     dyn futures::stream::Stream<Item = sdv_status_rs::SdvResult<(u32, Vec<u8>)>>
@@ -776,21 +776,21 @@ mod tests {
     }
 
     fn get_mock_publisher(
-        publish_tx: tokio::sync::mpsc::Sender<SdvResult<(u32, Vec<u8>)>>,
+        publish_tx: tokio::sync::mpsc::UnboundedSender<SdvResult<(u32, Vec<u8>)>>,
     ) -> Publisher<GlobalCustomStateChange> {
         let publish_tx_clone = publish_tx.clone();
         let mut mock_pub = MockPublish::default();
         mock_pub.expect_publish_messages().returning(move |messages| {
             let message_count = messages.len() as u32;
             let concat: Vec<u8> = messages.iter().flat_map(|arr| arr.iter().copied()).collect();
-            let _ = publish_tx_clone.try_send(Ok((message_count, concat)));
+            let _ = publish_tx_clone.send(Ok((message_count, concat)));
             Ok(())
         });
         Publisher::new(Box::new(mock_pub))
     }
 
     fn get_mock_comms(
-        subscribe_rx: Option<tokio::sync::mpsc::Receiver<SdvResult<(u32, Vec<u8>)>>>,
+        subscribe_rx: Option<tokio::sync::mpsc::UnboundedReceiver<SdvResult<(u32, Vec<u8>)>>>,
     ) -> MockCommunicate {
         let mut mock_comms = MockCommunicate::default();
         mock_comms.expect_create_registration_event_stream().returning(|_| {
@@ -803,7 +803,8 @@ mod tests {
         let mut subscribe_rx_opt = subscribe_rx;
         mock_comms.expect_create_message_stream().returning(move |_, _, _| {
             if let Some(receiver) = subscribe_rx_opt.take() {
-                let receiver_stream = tokio_stream::wrappers::ReceiverStream::new(receiver);
+                let receiver_stream =
+                    tokio_stream::wrappers::UnboundedReceiverStream::new(receiver);
                 let pinned_stream: std::pin::Pin<
                     Box<
                         dyn futures::stream::Stream<Item = sdv_status_rs::SdvResult<(u32, Vec<u8>)>>
