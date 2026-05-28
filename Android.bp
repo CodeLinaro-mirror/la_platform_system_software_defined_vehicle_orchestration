@@ -57,6 +57,7 @@ rust_defaults {
         "librustutils",
         "libtokio_util",
         "libtokio",
+        "libtokio_stream",
         "libbinder_tokio_rs",
         "libdashmap",
         "libsdv_orchestration_common",

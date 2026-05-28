@@ -366,14 +366,12 @@ async fn observe_publications_while_publisher_alive(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::states::orchestration_comms::{MockOrchestrationComms, ServiceUnitIdentity};
     use com_android_sdv_orchestrator_custom_state_service_rpc::Interface;
     use futures::stream;
     use protobuf::{MessageField, well_known_types::timestamp::Timestamp};
     use sdv_comms::id::ServiceFqin;
-    use sdv_orch_test_mocks::custom_modes_publication::*;
+    use sdv_mw_rs_comms_mocks::{MockCommunicate, MockPublish};
     use sdv_orchestration_common::mode::Mode::Custom;
-    use tokio::sync::Mutex as AsyncMutex;
 
     const PACKAGE: &str = "sdv.package.test";
     const BUNDLE: &str = "CustomModeBundle";
@@ -399,16 +397,17 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn test_sending_invalid_custom_mode_name_should_return_error() {
         // GIVEN
-        let (mock_service_bundle, mock_orch_comms) = get_mocks();
+        let (publish_tx, subscribe_rx) = tokio::sync::mpsc::channel(10);
+        let publisher = get_mock_publisher(publish_tx);
+        let mock_comms = get_mock_comms(Some(subscribe_rx));
         let (update_sender, _) = channel::<Arc<StateUpdateRequest>>(1);
         let mode = "$#*&^$".to_string();
         let config = get_config(mode.clone());
-        let handler = CustomModesHandler::new_with_bundle(
+        let handler = CustomModesHandler::new_with_publisher(
             config,
             update_sender,
-            Arc::new(mock_orch_comms),
-            Ok(Box::new(mock_service_bundle)),
-            Arc::new(DashMap::new()),
+            Arc::new(mock_comms),
+            Ok(publisher),
         )
         .await;
         // WHEN
@@ -431,16 +430,17 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn test_sending_invalid_custom_mode_value_should_return_error() {
         // GIVEN
-        let (mock_service_bundle, mock_orch_comms) = get_mocks();
+        let (publish_tx, subscribe_rx) = tokio::sync::mpsc::channel(10);
+        let publisher = get_mock_publisher(publish_tx);
+        let mock_comms = get_mock_comms(Some(subscribe_rx));
         let (update_sender, _) = channel::<Arc<StateUpdateRequest>>(1);
         let mode = "TESTING".to_string();
         let config = get_config(mode.clone());
-        let handler = CustomModesHandler::new_with_bundle(
+        let handler = CustomModesHandler::new_with_publisher(
             config,
             update_sender,
-            Arc::new(mock_orch_comms),
-            Ok(Box::new(mock_service_bundle)),
-            Arc::new(DashMap::new()),
+            Arc::new(mock_comms),
+            Ok(publisher),
         )
         .await;
         // WHEN
@@ -461,22 +461,23 @@ mod tests {
     }
 
     // We consider a bundle to be unauthorized in the orchestrator context if it's trying to publish
-    // to a custom modes, but it has not defined in the orch config that it's allowed to publish
-    // to that custom mode. For this test, the mode is name is UNSUPPORTED_MODE and it has not be configured
-    // that the test bundle is authorized to publish to it.
+    // to custom modes, but it has not been defined in the orch config that it's allowed to publish
+    // to that custom mode. For this test, the mode name is UNSUPPORTED_MODE and it has not been
+    // configured that the test bundle is authorized to publish to it.
     #[tokio::test(flavor = "multi_thread")]
     async fn test_sending_custom_update_from_unauthorized_bundle_should_return_error() {
         // GIVEN
-        let (mock_service_bundle, mock_orch_comms) = get_mocks();
+        let (publish_tx, subscribe_rx) = tokio::sync::mpsc::channel(10);
+        let publisher = get_mock_publisher(publish_tx);
+        let mock_comms = get_mock_comms(Some(subscribe_rx));
         let (update_sender, _) = channel::<Arc<StateUpdateRequest>>(1);
         let mode = "UNSUPPORTED_MODE".to_string();
         let config = get_config("TESTING".to_string());
-        let handler = CustomModesHandler::new_with_bundle(
+        let handler = CustomModesHandler::new_with_publisher(
             config,
             update_sender,
-            Arc::new(mock_orch_comms),
-            Ok(Box::new(mock_service_bundle)),
-            Arc::new(DashMap::new()),
+            Arc::new(mock_comms),
+            Ok(publisher),
         )
         .await;
         // WHEN
@@ -499,17 +500,18 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn test_sending_custom_mode_should_succeed_and_propagate_value() {
         // GIVEN
-        let (mock_service_bundle, mock_orch_comms) = get_mocks();
+        let (publish_tx, subscribe_rx) = tokio::sync::mpsc::channel(10);
+        let publisher = get_mock_publisher(publish_tx);
+        let mock_comms = get_mock_comms(Some(subscribe_rx));
         let (update_sender, mut update_receiver) = channel::<Arc<StateUpdateRequest>>(1);
         let mode = "TEST_PROPAGATE".to_string();
         let value = "PROPAGATION".to_string();
         let config = get_config(mode.clone());
-        let handler = CustomModesHandler::new_with_bundle(
+        let handler = CustomModesHandler::new_with_publisher(
             config,
             update_sender,
-            Arc::new(mock_orch_comms),
-            Ok(Box::new(mock_service_bundle)),
-            Arc::new(DashMap::new()),
+            Arc::new(mock_comms),
+            Ok(publisher),
         )
         .await;
         // WHEN a new custom mode is set through RPC
@@ -538,19 +540,20 @@ mod tests {
         let (update_sender, update_receiver) = channel::<Arc<StateUpdateRequest>>(1);
         let mode = "TEST_NO_OBSERVER".to_string();
         let config = get_config(mode.clone());
-        let (mock_service_bundle, mock_message_queue) = get_mock_orch_bundle();
-        let mut publication_recv = mock_message_queue.lock().unwrap().observe();
-        let mut mock_orch_comms = MockOrchestrationComms::default();
-        mock_orch_comms
-            .expect_get_publication()
-            .returning(|_| Err(SdvStatus::new(SdvStatusCode::Unknown)));
-        mock_orch_sd_registration(&mut mock_orch_comms);
-        let handler = CustomModesHandler::new_with_bundle(
+        let (publish_tx, publish_rx) = tokio::sync::mpsc::channel(10);
+        let publisher = get_mock_publisher(publish_tx);
+        let mut publication_recv = tokio_stream::wrappers::ReceiverStream::new(publish_rx);
+
+        let mut mock_comms = get_mock_comms(None);
+        mock_comms
+            .expect_create_message_stream()
+            .returning(|_, _, _| Err(SdvStatus::new(SdvStatusCode::Unknown)));
+
+        let handler = CustomModesHandler::new_with_publisher(
             config,
             update_sender,
-            Arc::new(mock_orch_comms),
-            Ok(Box::new(mock_service_bundle)),
-            Arc::new(DashMap::new()),
+            Arc::new(mock_comms),
+            Ok(publisher),
         )
         .await;
         // WHEN a new custom mode is set through RPC
@@ -580,21 +583,19 @@ mod tests {
         let mode = "TEST_FAIL_OBSERVER".to_string();
         let config = get_config(mode.clone());
 
-        let (mock_service_bundle, mock_message_queue) = get_mock_orch_bundle();
-        let mut mock_orch_comms = MockOrchestrationComms::default();
-        mock_orch_comms
-            .expect_get_publication()
-            .returning(move |_| Ok(Arc::new(FailureMockPublication::default())));
-        mock_orch_sd_registration(&mut mock_orch_comms);
+        let (publish_tx, publish_rx) = tokio::sync::mpsc::channel(10);
+        let publisher = get_mock_publisher(publish_tx);
+        let mut publication_recv = tokio_stream::wrappers::ReceiverStream::new(publish_rx);
+        let mut mock_comms = get_mock_comms(None);
+        mock_comms
+            .expect_create_message_stream()
+            .returning(move |_, _, _| Err(SdvStatus::new(SdvStatusCode::Unknown)));
 
-        let mut publication_recv = mock_message_queue.lock().unwrap().observe();
-
-        let handler = CustomModesHandler::new_with_bundle(
+        let handler = CustomModesHandler::new_with_publisher(
             config,
             update_sender,
-            Arc::new(mock_orch_comms),
-            Ok(Box::new(mock_service_bundle)),
-            Arc::new(DashMap::new()),
+            Arc::new(mock_comms),
+            Ok(publisher),
         )
         .await;
         // WHEN a new custom mode is set through RPC
@@ -625,18 +626,13 @@ mod tests {
         let (update_sender, _) = channel::<Arc<StateUpdateRequest>>(1);
         let mode = "TEST_NO_PUBLISHER".to_string();
         let config = get_config(mode.clone());
-        let mut mock_service_bundle = MockOrchServiceBundle::default();
-        mock_service_bundle.expect_get_custom_modes_publisher().times(1).returning(move || None);
-        let mut mock_orch_comms = MockOrchestrationComms::default();
-        mock_orch_comms
-            .expect_subscribe_service_unit_change_by_type()
-            .returning(|_, _| Err(SdvStatus::new(SdvStatusCode::Unknown)));
-        let handler = CustomModesHandler::new_with_bundle(
+        let mock_comms = get_mock_comms(None);
+
+        let handler = CustomModesHandler::new_with_publisher(
             config,
             update_sender,
-            Arc::new(mock_orch_comms),
-            Ok(Box::new(mock_service_bundle)),
-            Arc::new(DashMap::new()),
+            Arc::new(mock_comms),
+            Err(SdvStatus::new(SdvStatusCode::Unknown)),
         )
         .await;
         // WHEN a new custom mode is set through RPC
@@ -661,16 +657,14 @@ mod tests {
         let (update_sender, _) = channel::<Arc<StateUpdateRequest>>(1);
         let mode = "TEST_NO_BUNDLE".to_string();
         let config = get_config(mode.clone());
-        let mut mock_orch_comms = MockOrchestrationComms::default();
-        mock_orch_comms
-            .expect_subscribe_service_unit_change_by_type()
-            .returning(|_, _| Err(SdvStatus::new(SdvStatusCode::Unknown)));
-        let handler = CustomModesHandler::new_with_bundle(
+
+        let mock_comms = get_mock_comms(None);
+
+        let handler = CustomModesHandler::new_with_publisher(
             config,
             update_sender,
-            Arc::new(mock_orch_comms),
+            Arc::new(mock_comms),
             Err(SdvStatus::new(SdvStatusCode::Unknown)),
-            Arc::new(DashMap::new()),
         )
         .await;
         // WHEN a new custom mode is set through RPC
@@ -692,44 +686,71 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn test_should_subscribe_again_if_observer_dropped() {
         // GIVEN
-        let (mock_service_bundle, message_queue_arc) = get_mock_orch_bundle();
-        let mock_publication = MockPublication::new(message_queue_arc.clone());
-        let mock_publication_arc = Arc::new(mock_publication.clone());
-        let mut mock_orch_comms = MockOrchestrationComms::default();
+        let (publish_tx1, subscribe_rx1) = tokio::sync::mpsc::channel(10);
+        let (_publish_tx2, subscribe_rx2) = tokio::sync::mpsc::channel(10);
+        let mut rx1_opt = Some(subscribe_rx1);
+        let mut rx2_opt = Some(subscribe_rx2);
+        let mut tx1_opt = Some(publish_tx1);
+
+        let publisher = get_mock_publisher(tx1_opt.as_ref().unwrap().clone());
+        let mut mock_comms = MockCommunicate::default();
 
         // We use this channel to notify when the observer is trying to be created
         let (registered_sender, mut registered_recv) = channel::<()>(1);
         let registered_sender_clone = registered_sender.clone();
         // We should have subscribed twice: one initially and one after observed dropped.
-        mock_orch_comms.expect_get_publication().times(2).returning(move |_| {
+        mock_comms.expect_create_message_stream().times(2).returning(move |_, _, _| {
             let registered_sender_clone = registered_sender_clone.clone();
             tokio::spawn(async move {
                 let res = registered_sender_clone.send(()).await;
                 assert!(res.is_ok());
             });
-            Ok(mock_publication_arc.clone())
+            let receiver = if let Some(r) = rx1_opt.take() {
+                r
+            } else {
+                rx2_opt.take().expect("create_message_stream called more than twice")
+            };
+            let receiver_stream = tokio_stream::wrappers::ReceiverStream::new(receiver);
+            let pinned_stream: std::pin::Pin<
+                Box<
+                    dyn futures::stream::Stream<Item = sdv_status_rs::SdvResult<(u32, Vec<u8>)>>
+                        + Send,
+                >,
+            > = Box::pin(receiver_stream);
+            Ok(pinned_stream)
         });
-        mock_orch_sd_registration(&mut mock_orch_comms);
+
+        mock_comms.expect_create_registration_event_stream().returning(|_| {
+            let stream = futures::stream::iter(vec![Availability::Available]);
+            let pinned_stream: std::pin::Pin<Box<dyn futures::Stream<Item = Availability> + Send>> =
+                Box::pin(stream);
+            Ok(pinned_stream)
+        });
+
         // Create the handler
         let (update_sender, _) = channel::<Arc<StateUpdateRequest>>(1);
-        CustomModesHandler::new_with_bundle(
+        CustomModesHandler::new_with_publisher(
             Default::default(),
             update_sender,
-            Arc::new(mock_orch_comms),
-            Ok(Box::new(mock_service_bundle)),
-            Arc::new(DashMap::new()),
+            Arc::new(mock_comms),
+            Ok(publisher),
         )
         .await;
+
         // We need to wait until the observer was created for the first time to later drop it
-        let res = registered_recv.recv().await;
+        let res = tokio::time::timeout(Duration::from_secs(1), registered_recv.recv())
+            .await
+            .expect("Timed out waiting for first subscription");
         assert!(res.is_some());
 
         // WHEN
         // The stream gets closed if we drop all the senders
-        message_queue_arc.lock().unwrap().drop_stream();
+        drop(tx1_opt.take());
 
         // THEN we should subscribe again
-        let res = registered_recv.recv().await;
+        let res = tokio::time::timeout(Duration::from_secs(1), registered_recv.recv())
+            .await
+            .expect("Timed out waiting for re-subscription");
         assert!(res.is_some());
     }
 
@@ -754,91 +775,46 @@ mod tests {
         assert!(result.unwrap_err().is_cancelled());
     }
 
-    #[tokio::test]
-    async fn test_custom_mode_subscription_should_return_on_cancellation() {
-        let mock_publication_arc =
-            Arc::new(MockPublication::new(Arc::new(Mutex::new(MockMessageQueue::default()))));
-        let mut mock_orch_comms = MockOrchestrationComms::default();
-        // We use this channel to notify when the observer is trying to be created
-        let (registered_sender, mut registered_recv) = channel::<()>(1);
-        mock_orch_comms.expect_get_publication().returning(move |_| {
-            let res = registered_sender.try_send(());
-            assert!(res.is_ok());
-            Ok(mock_publication_arc.clone())
+    fn get_mock_publisher(
+        publish_tx: tokio::sync::mpsc::Sender<SdvResult<(u32, Vec<u8>)>>,
+    ) -> Publisher<GlobalCustomStateChange> {
+        let publish_tx_clone = publish_tx.clone();
+        let mut mock_pub = MockPublish::default();
+        mock_pub.expect_publish_messages().returning(move |messages| {
+            let message_count = messages.len() as u32;
+            let concat: Vec<u8> = messages.iter().flat_map(|arr| arr.iter().copied()).collect();
+            let _ = publish_tx_clone.try_send(Ok((message_count, concat)));
+            Ok(())
+        });
+        Publisher::new(Box::new(mock_pub))
+    }
+
+    fn get_mock_comms(
+        subscribe_rx: Option<tokio::sync::mpsc::Receiver<SdvResult<(u32, Vec<u8>)>>>,
+    ) -> MockCommunicate {
+        let mut mock_comms = MockCommunicate::default();
+        mock_comms.expect_create_registration_event_stream().returning(|_| {
+            let stream = futures::stream::iter(vec![Availability::Available]);
+            let pinned_stream: std::pin::Pin<Box<dyn futures::Stream<Item = Availability> + Send>> =
+                Box::pin(stream);
+            Ok(pinned_stream)
         });
 
-        let orch_comms_arc = Arc::new(mock_orch_comms);
-        let (update_sender, _) = channel::<Arc<StateUpdateRequest>>(1);
-        let fqin = get_fqin("fake-publisher");
-        let subscriptions = Arc::new(DashMap::new());
-        // WHEN starting a custom mode subscription
-        let handle = handle_individual_subscription(
-            "service-unit-name".to_string(),
-            fqin.clone(),
-            orch_comms_arc.clone(),
-            update_sender.clone(),
-            Arc::clone(&subscriptions),
-            Duration::ZERO,
-        );
-        // Wait until the observer was registered before cancelling.
-        let res = registered_recv.recv().await;
-        assert!(res.is_some());
-        // Wait a bit longer to ensure the observe_publications_while_publisher_alive is awaiting the observer.
-        tokio::time::sleep(Duration::from_millis(10)).await;
-        // We assume at this point that we are awaiting the observer, so we cancel to check that the fn returns.
-        subscriptions.get("vm").unwrap().cancel();
-
-        // THEN the task finishes gracefully instead of running forever.
-        let result = tokio::time::timeout(Duration::from_secs(1), handle).await;
-        assert!(result.is_ok());
-        // Check that the task did not panic
-        assert!(result.unwrap().is_ok());
-    }
-
-    fn get_mock_orch_bundle() -> (MockOrchServiceBundle, Arc<Mutex<MockMessageQueue>>) {
-        let message_queue = MockMessageQueue::default();
-        let message_queue_arc = Arc::new(Mutex::new(message_queue));
-        let msg_queue_clone = message_queue_arc.clone();
-        let mut mock_service_bundle = MockOrchServiceBundle::default();
-        mock_service_bundle.expect_get_custom_modes_publisher().times(1).returning(move || {
-            Some(Publisher::new(Box::new(MockPublisher::new(msg_queue_clone.clone()))))
+        let mut subscribe_rx_opt = subscribe_rx;
+        mock_comms.expect_create_message_stream().returning(move |_, _, _| {
+            if let Some(receiver) = subscribe_rx_opt.take() {
+                let receiver_stream = tokio_stream::wrappers::ReceiverStream::new(receiver);
+                let pinned_stream: std::pin::Pin<
+                    Box<
+                        dyn futures::stream::Stream<Item = sdv_status_rs::SdvResult<(u32, Vec<u8>)>>
+                            + Send,
+                    >,
+                > = Box::pin(receiver_stream);
+                Ok(pinned_stream)
+            } else {
+                Ok(Box::pin(futures::stream::pending()) as sdv_mw_rs_comms::ByteBuffersStream)
+            }
         });
-        (mock_service_bundle, message_queue_arc)
-    }
-
-    fn mock_orch_sd_registration(mock_orch_comms: &mut MockOrchestrationComms) {
-        mock_orch_comms.expect_subscribe_service_unit_change_by_type().returning(
-            move |sender, _| {
-                let sender_clone = sender.clone();
-                tokio::spawn(async move {
-                    // Register the custom mode publisher for the test so it can be observed using MW
-                    let fqin = get_fqin("fake-publisher");
-                    let res = sender_clone
-                        .send(ServiceUnitChangeEvent::Registered(ServiceUnitIdentity {
-                            name: "service-unit-name".to_string(),
-                            fqin,
-                        }))
-                        .await;
-                    assert!(res.is_ok());
-                });
-                Ok(())
-            },
-        );
-    }
-
-    // Returns all the mocks needed to mock pubsub (through MW) and Service Discovery.
-    fn get_mocks() -> (MockOrchServiceBundle, MockOrchestrationComms) {
-        // Mocks for simulating communication using pubsub
-        let (mock_service_bundle, message_queue_arc) = get_mock_orch_bundle();
-        let mock_publication = MockPublication::new(message_queue_arc);
-        let mock_publication_arc = Arc::new(mock_publication.clone());
-        let mut mock_orch_comms = MockOrchestrationComms::default();
-        mock_orch_comms
-            .expect_get_publication()
-            .times(1)
-            .returning(move |_| Ok(mock_publication_arc.clone()));
-        mock_orch_sd_registration(&mut mock_orch_comms);
-
-        (mock_service_bundle, mock_orch_comms)
+        mock_comms
     }
 }

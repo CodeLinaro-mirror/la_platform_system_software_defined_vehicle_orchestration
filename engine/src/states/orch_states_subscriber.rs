@@ -569,21 +569,21 @@ fn get_vpm_binder_service() -> Strong<dyn IPowerStateClientApi> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::states::orchestration_comms::MockOrchestrationComms;
-    use crate::states::orchestration_comms::ServiceUnitIdentity;
     use google_sdv_vpm::aidl::google::sdv::vpm::IPowerStateClientApi::{
         BnPowerStateClientApi, MockIPowerStateClientApi,
     };
     use named_lock::NamedLock;
     use persistent_binder::MockBinderConnectionManager;
     use sdv_comms::id::ServiceFqin;
+    use sdv_mw_rs_comms::Publish;
     use sdv_mw_rs_comms_mocks::MockCommunicate;
     use sdv_orch_test_mocks::vehicle_modes_publication::*;
     use sdv_orchestration_common::mode::Mode::{Power, Vehicle};
     use sdv_vpm_api::vehicle::VpmVehicleState;
-    use tokio::sync::mpsc::Receiver;
-    use tokio::sync::oneshot;
+    use tokio::sync::{mpsc::Receiver, oneshot};
+
+    use super::*;
+    use crate::states::orchestration_comms::MockOrchestrationComms;
 
     #[tokio::test(flavor = "multi_thread")]
     async fn test_received_vehicle_mode_should_be_propagated() {
@@ -1466,20 +1466,12 @@ mod tests {
         // GIVEN
         let fqin = get_fqin("custom-subscription");
         let context_ref = ContextRef::create(fqin.clone());
-        let mut mock_orch_comms = MockOrchestrationComms::default();
+        let mock_orch_comms = MockOrchestrationComms::default();
         let (sender, _) = channel::<Arc<StateUpdateRequest>>(1);
-        mock_orch_comms
-            .expect_get_orch_service_bundle()
-            .returning(|_| Err(SdvStatus::new(SdvStatusCode::Unknown)));
-        mock_orch_comms
-            .expect_get_custom_modes_publisher()
-            .returning(|| Err(SdvStatus::new(SdvStatusCode::Unknown)));
-        mock_orch_comms
-            .expect_subscribe_service_unit_change_by_type()
-            .returning(|_, _| Err(SdvStatus::new(SdvStatusCode::Unknown)));
         let subscriber = OrchStateSubscriber::new_with(
             sender,
             Arc::new(mock_orch_comms),
+            Arc::new(get_mock_comms()),
             context_ref,
             Arc::new(MockPowerStateReporter::default()),
             Duration::ZERO,
@@ -1545,6 +1537,41 @@ mod tests {
             .times(1)
             .returning(move |_| Ok(mock_publication_arc.clone()));
         (mock_orch_comms, publisher, message_queue_arc)
+    }
+
+    mockall::mock! {
+        pub ServerTransport {}
+        impl sdv_mw_rs_comms::ServerTransport for ServerTransport {}
+    }
+
+    fn get_mock_comms() -> MockCommunicate {
+        let mut mock_comms = MockCommunicate::default();
+        mock_comms.expect_create_server_transport_all_methods().returning(|_, _| {
+            Ok(Box::new(MockServerTransport::new()) as Box<dyn sdv_mw_rs_comms::ServerTransport>)
+        });
+        mock_comms.expect_create_publish().returning(|_| {
+            let msg_queue = Arc::new(Mutex::new(MockMessageQueue::default()));
+            let mock_pub = MockPublish::new(msg_queue);
+            Ok(Box::new(mock_pub) as Box<dyn Publish>)
+        });
+        mock_comms.expect_create_registration_event_stream().returning(|_| {
+            let stream = futures::stream::iter(vec![sdv_mw_rs_comms::Availability::Available]);
+            let pinned_stream: std::pin::Pin<
+                Box<dyn futures::Stream<Item = sdv_mw_rs_comms::Availability> + Send>,
+            > = Box::pin(stream);
+            Ok(pinned_stream)
+        });
+        mock_comms.expect_create_message_stream().returning(|_, _, _| {
+            let stream = futures::stream::pending::<sdv_status_rs::SdvResult<(u32, Vec<u8>)>>();
+            let pinned_stream: std::pin::Pin<
+                Box<
+                    dyn futures::stream::Stream<Item = sdv_status_rs::SdvResult<(u32, Vec<u8>)>>
+                        + Send,
+                >,
+            > = Box::pin(stream);
+            Ok(pinned_stream)
+        });
+        mock_comms
     }
 
     fn get_fqin(instance_name: &str) -> ServiceFqin {
