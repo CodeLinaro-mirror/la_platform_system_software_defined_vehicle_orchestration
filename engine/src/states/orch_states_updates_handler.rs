@@ -16,29 +16,38 @@
 //! Orchestrator lib that contains the logic of subscribing to VPM updates, and
 //! forwarding the updates to the engine.
 
-use crate::states::orch_states_subscriber::OrchStateSubscriber;
-use crate::states::states_subscriber_interface::StateUpdateRequest;
-use crate::StatesClientSubscriber;
-use crate::StatesUpdateHandler;
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    io::Error,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
 use google_sdv_lifecycle_manager::aidl::google::sdv::lifecycle::ILifecycleManager::ILifecycleManager;
 use log::{debug, info, warn};
 use persistent_binder::BinderConnectionManager;
 use rustutils::android::system_properties;
 use sdv_debug_utils::DumpStateReporter;
-use sdv_orchestration_common::fqin::Fqin;
-use sdv_orchestration_common::mode::UpdateEvent::StateChange;
-use sdv_orchestration_common::mode::{Mode, UpdateEvent};
-use sdv_orchestration_common::vpm_states::power_state_to_string;
-use std::collections::HashMap;
-use std::collections::HashSet;
-use std::collections::VecDeque;
-use std::io::Error;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::sync::Mutex;
-use tokio::sync::mpsc::{channel, Receiver, Sender};
-use tokio::task::JoinHandle;
+use sdv_orchestration_common::{
+    fqin::Fqin,
+    mode::{Mode, UpdateEvent, UpdateEvent::StateChange},
+    vpm_states::power_state_to_string,
+};
+use tokio::{
+    sync::mpsc::{Receiver, Sender, channel},
+    task::JoinHandle,
+};
 use tokio_util::sync::CancellationToken;
+
+use crate::{
+    StatesClientSubscriber, StatesUpdateHandler,
+    states::{
+        orch_states_subscriber::OrchStateSubscriber,
+        states_subscriber_interface::StateUpdateRequest,
+    },
+};
 
 const POWER_STATE_PROP: &str = "sdv.orchestrator.power_state";
 
@@ -110,8 +119,8 @@ impl ModeSubscriptionHandler {
     }
 }
 
-/// Uses a channel receiver state_update_receiver to get notified of vehicle, power and custom modes, and adds them to the
-/// state_update_queue queue.
+/// Uses a channel receiver state_update_receiver to get notified of vehicle, power and custom modes,
+/// and adds them to the state_update_queue.
 /// If the new mode is a power mode, it checks whether it's a cancel one to either remove the last power transition
 /// or the current in progress through the current_transaction (if it's a power mode).
 /// Once it has processed the new mode, it notifies the StateUpdater through the sender state_update_sender.
@@ -343,7 +352,7 @@ impl StateUpdater {
             tokio::select! {
                 _ = cancel_token.cancelled() => {
                     cancel_bool.store(true, Ordering::Relaxed);
-                    debug!("Current processing  mode update {} was cancelled.", state_update_request_clone.update_event);
+                    debug!("Current processing mode update {} was cancelled.", state_update_request_clone.update_event);
                     state_update_request_clone.cancel_token.cancel();
                 },
                 _ = cancellable_task => {
@@ -495,26 +504,23 @@ impl OrchestratorStateUpdatesHandler {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::states::states_subscriber_interface::MockStatesClientSubscriber;
-    use crate::MockStatesUpdateHandler;
-    use crate::OrchestratorStateUpdatesHandler;
-    use binder::BinderFeatures;
-    use binder::Strong;
+    use std::{thread, time::Duration};
+
+    use binder::{BinderFeatures, Strong};
     use google_sdv_lifecycle_manager::aidl::google::sdv::lifecycle::ILifecycleManager::{
         BnLifecycleManager, MockILifecycleManager,
     };
     use google_sdv_vpm::aidl::google::sdv::vpm::PowerStateReport::PowerStateReport;
-    use persistent_binder::MockBinderConnectionManager;
-    use persistent_binder::PersistentBinderConnection;
+    use persistent_binder::{MockBinderConnectionManager, PersistentBinderConnection};
     use regex::Regex;
-    use sdv_orchestration_common::mode::Mode;
-    use sdv_orchestration_common::vpm_states::power_state_to_string;
-    use sdv_status_rs::SdvStatus;
-    use sdv_status_rs::SdvStatusCode;
-    use std::thread;
-    use std::time::Duration;
+    use sdv_status_rs::{SdvStatus, SdvStatusCode};
     use tokio::sync::oneshot;
+
+    use super::*;
+    use crate::{
+        MockStatesUpdateHandler, OrchestratorStateUpdatesHandler,
+        states::states_subscriber_interface::MockStatesClientSubscriber,
+    };
 
     const SHUTDOWN_CANCELLED: &str = "SHUTDOWN_CANCELLED";
 
@@ -533,13 +539,20 @@ mod tests {
             .times(1)
             .returning(move || Ok(PowerStateReport::POWER_OFF_EXIT));
         // WHEN
-        let _ = OrchestratorStateUpdatesHandler::new_with_subscriber(
-            Arc::new(vpm_subscrib),
-            Arc::new(vpm_listener),
-            Arc::new(Mutex::new(HashMap::new())),
-            get_mock_persistent_lm_connection(),
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            OrchestratorStateUpdatesHandler::new_with_subscriber(
+                Arc::new(vpm_subscrib),
+                Arc::new(vpm_listener),
+                Arc::new(Mutex::new(HashMap::new())),
+                get_mock_persistent_lm_connection(),
+            ),
         )
         .await;
+        assert!(
+            res.is_ok(),
+            "Timed out waiting for OrchestratorStateUpdatesHandler::new_with_subscriber"
+        );
     }
 
     #[tokio::test]
@@ -560,13 +573,21 @@ mod tests {
         });
         // THEN
         // We just need to check that it does not panic
-        let _ = OrchestratorStateUpdatesHandler::new_with_subscriber(
-            Arc::new(vpm_subscrib),
-            Arc::new(vpm_listener),
-            Arc::new(Mutex::new(HashMap::new())),
-            get_mock_persistent_lm_connection(),
+        // WHEN
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            OrchestratorStateUpdatesHandler::new_with_subscriber(
+                Arc::new(vpm_subscrib),
+                Arc::new(vpm_listener),
+                Arc::new(Mutex::new(HashMap::new())),
+                get_mock_persistent_lm_connection(),
+            ),
         )
         .await;
+        assert!(
+            res.is_ok(),
+            "Timed out waiting for OrchestratorStateUpdatesHandler::new_with_subscriber"
+        );
     }
 
     #[tokio::test]
@@ -591,13 +612,20 @@ mod tests {
             .returning(|_, _, _, _| ());
 
         // WHEN
-        let _ = OrchestratorStateUpdatesHandler::new_with_subscriber(
-            Arc::new(vpm_subscriber),
-            Arc::new(vpm_listener),
-            Arc::new(Mutex::new(HashMap::new())),
-            get_mock_persistent_lm_connection(),
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            OrchestratorStateUpdatesHandler::new_with_subscriber(
+                Arc::new(vpm_subscriber),
+                Arc::new(vpm_listener),
+                Arc::new(Mutex::new(HashMap::new())),
+                get_mock_persistent_lm_connection(),
+            ),
         )
         .await;
+        assert!(
+            res.is_ok(),
+            "Timed out waiting for OrchestratorStateUpdatesHandler::new_with_subscriber"
+        );
     }
 
     #[tokio::test]
@@ -616,13 +644,21 @@ mod tests {
         vpm_listener.expect_on_state_update().never();
 
         // WHEN
-        let _ = OrchestratorStateUpdatesHandler::new_with_subscriber(
-            Arc::new(vpm_subscriber),
-            Arc::new(vpm_listener),
-            Arc::new(Mutex::new(HashMap::new())),
-            get_mock_persistent_lm_connection(),
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            OrchestratorStateUpdatesHandler::new_with_subscriber(
+                Arc::new(vpm_subscriber),
+                Arc::new(vpm_listener),
+                Arc::new(Mutex::new(HashMap::new())),
+                get_mock_persistent_lm_connection(),
+            ),
         )
         .await;
+        assert!(
+            res.is_ok(),
+            "Timed out waiting for OrchestratorStateUpdatesHandler::new_with_subscriber"
+        );
+        let _client_subscriber = res.unwrap();
     }
 
     #[tokio::test]
@@ -660,13 +696,21 @@ mod tests {
         vpm_listener.expect_on_state_update().never();
 
         // WHEN
-        let _ = OrchestratorStateUpdatesHandler::new_with_subscriber(
-            Arc::new(vpm_subscriber),
-            Arc::new(vpm_listener),
-            Arc::new(Mutex::new(HashMap::new())),
-            get_mock_persistent_lm_connection(),
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            OrchestratorStateUpdatesHandler::new_with_subscriber(
+                Arc::new(vpm_subscriber),
+                Arc::new(vpm_listener),
+                Arc::new(Mutex::new(HashMap::new())),
+                get_mock_persistent_lm_connection(),
+            ),
         )
         .await;
+        assert!(
+            res.is_ok(),
+            "Timed out waiting for OrchestratorStateUpdatesHandler::new_with_subscriber"
+        );
+        let _client_subscriber = res.unwrap();
     }
 
     #[tokio::test]
@@ -692,13 +736,21 @@ mod tests {
         // Catch initial power mode
         vpm_listener.expect_on_state_update().returning(|_, _, _, _| ());
         // WHEN
-        let client_subscriber = OrchestratorStateUpdatesHandler::new_with_subscriber(
-            Arc::new(vpm_subscriber),
-            Arc::new(vpm_listener),
-            Arc::new(Mutex::new(HashMap::new())),
-            get_mock_persistent_lm_connection(),
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            OrchestratorStateUpdatesHandler::new_with_subscriber(
+                Arc::new(vpm_subscriber),
+                Arc::new(vpm_listener),
+                Arc::new(Mutex::new(HashMap::new())),
+                get_mock_persistent_lm_connection(),
+            ),
         )
         .await;
+        assert!(
+            res.is_ok(),
+            "Timed out waiting for OrchestratorStateUpdatesHandler::new_with_subscriber"
+        );
+        let client_subscriber = res.unwrap();
         let result = client_subscriber
             ._state_update_sender
             .send(get_state_request_update(Mode::Power, power_state.to_string()))
@@ -724,13 +776,21 @@ mod tests {
         // Catch initial power mode
         vpm_listener.expect_on_state_update().returning(|_, _, _, _| ());
         // WHEN
-        let client_subscriber = OrchestratorStateUpdatesHandler::new_with_subscriber(
-            Arc::new(vpm_subscriber),
-            Arc::new(vpm_listener),
-            Arc::new(Mutex::new(HashMap::new())),
-            get_mock_persistent_lm_connection(),
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            OrchestratorStateUpdatesHandler::new_with_subscriber(
+                Arc::new(vpm_subscriber),
+                Arc::new(vpm_listener),
+                Arc::new(Mutex::new(HashMap::new())),
+                get_mock_persistent_lm_connection(),
+            ),
         )
         .await;
+        assert!(
+            res.is_ok(),
+            "Timed out waiting for OrchestratorStateUpdatesHandler::new_with_subscriber"
+        );
+        let client_subscriber = res.unwrap();
         let result = client_subscriber
             ._state_update_sender
             .send(Arc::new(StateUpdateRequest {
@@ -743,7 +803,9 @@ mod tests {
         assert!(result.is_ok());
 
         // Wait for the value to be received
-        let value_received = power_notifier_receiver.await;
+        let value_received = tokio::time::timeout(Duration::from_secs(1), power_notifier_receiver)
+            .await
+            .expect("Timed out waiting for power notifier");
         assert!(value_received.is_ok());
     }
 
@@ -758,17 +820,24 @@ mod tests {
         let mut vpm_listener = MockStatesUpdateHandler::default();
         catch_default_mode(&mut vpm_listener);
 
-        // THEN expect subscribe to power updates is called 1 time
+        // THEN expect subscribe to vehicle updates is called 1 time
         vpm_subscrib.expect_subscribe_to_vehicle_updates().times(1).returning(|| Ok(()));
 
         // WHEN
-        let _ = OrchestratorStateUpdatesHandler::new_with_subscriber(
-            Arc::new(vpm_subscrib),
-            Arc::new(vpm_listener),
-            Arc::new(Mutex::new(HashMap::new())),
-            get_mock_persistent_lm_connection(),
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            OrchestratorStateUpdatesHandler::new_with_subscriber(
+                Arc::new(vpm_subscrib),
+                Arc::new(vpm_listener),
+                Arc::new(Mutex::new(HashMap::new())),
+                get_mock_persistent_lm_connection(),
+            ),
         )
         .await;
+        assert!(
+            res.is_ok(),
+            "Timed out waiting for OrchestratorStateUpdatesHandler::new_with_subscriber"
+        );
     }
 
     #[tokio::test]
@@ -793,13 +862,21 @@ mod tests {
         // Catch initial power mode
         vpm_listener.expect_on_state_update().returning(|_, _, _, _| ());
         // WHEN
-        let client_subscriber = OrchestratorStateUpdatesHandler::new_with_subscriber(
-            Arc::new(vpm_subscriber),
-            Arc::new(vpm_listener),
-            Arc::new(Mutex::new(HashMap::new())),
-            get_mock_persistent_lm_connection(),
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            OrchestratorStateUpdatesHandler::new_with_subscriber(
+                Arc::new(vpm_subscriber),
+                Arc::new(vpm_listener),
+                Arc::new(Mutex::new(HashMap::new())),
+                get_mock_persistent_lm_connection(),
+            ),
         )
         .await;
+        assert!(
+            res.is_ok(),
+            "Timed out waiting for OrchestratorStateUpdatesHandler::new_with_subscriber"
+        );
+        let client_subscriber = res.unwrap();
         let result = client_subscriber
             ._state_update_sender
             .send(get_state_request_update(Mode::Vehicle, vehicle_state.to_string()))
@@ -824,13 +901,20 @@ mod tests {
         // Catch initial power mode
         vpm_listener.expect_on_state_update().returning(|_, _, _, _| ());
         // WHEN
-        let _ = OrchestratorStateUpdatesHandler::new_with_subscriber(
-            Arc::new(vpm_subscriber),
-            Arc::new(vpm_listener),
-            Arc::new(Mutex::new(HashMap::new())),
-            get_mock_persistent_lm_connection(),
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            OrchestratorStateUpdatesHandler::new_with_subscriber(
+                Arc::new(vpm_subscriber),
+                Arc::new(vpm_listener),
+                Arc::new(Mutex::new(HashMap::new())),
+                get_mock_persistent_lm_connection(),
+            ),
         )
         .await;
+        assert!(
+            res.is_ok(),
+            "Timed out waiting for OrchestratorStateUpdatesHandler::new_with_subscriber"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -885,18 +969,28 @@ mod tests {
                 });
             });
 
-        OrchestratorStateUpdatesHandler::new_with_subscriber(
-            Arc::new(vpm_subscriber),
-            Arc::new(vpm_listener),
-            Arc::new(Mutex::new(HashMap::new())),
-            Arc::new(lm_mock_binder),
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            OrchestratorStateUpdatesHandler::new_with_subscriber(
+                Arc::new(vpm_subscriber),
+                Arc::new(vpm_listener),
+                Arc::new(Mutex::new(HashMap::new())),
+                Arc::new(lm_mock_binder),
+            ),
         )
         .await;
+        assert!(
+            res.is_ok(),
+            "Timed out waiting for OrchestratorStateUpdatesHandler::new_with_subscriber"
+        );
+        let _client_subscriber = res.unwrap();
 
         // Wait until the initial POWER_OFF_EXIT was sent so that we collect all expectations.
         // Otherwise, the initial power mode could have been sent after the listener is called and
         // we will have an expectation which conditions are never met.
-        let _ = power_recv.recv().await;
+        let _ = tokio::time::timeout(Duration::from_secs(1), power_recv.recv())
+            .await
+            .expect("Timed out waiting for power update");
 
         // WHEN the LM reconnection is triggered
         // We need spawn_blocking because the listener executes a blocking_send
@@ -913,7 +1007,9 @@ mod tests {
         .await;
         assert!(res.is_ok());
         // Wait for the Default mode with reconnection value was triggered to finish the test.
-        let res = finish_test_receiver.recv().await;
+        let res = tokio::time::timeout(Duration::from_secs(1), finish_test_receiver.recv())
+            .await
+            .expect("Timed out waiting for recovery finished");
         assert!(res.is_some());
     }
 
@@ -1005,7 +1101,9 @@ mod tests {
         });
 
         // Wait for recovery
-        let _ = process_receiver.recv().await;
+        let _ = tokio::time::timeout(Duration::from_secs(1), process_receiver.recv())
+            .await
+            .expect("Timed out waiting for update");
         // THEN verify that the recovery was added to beginning of queue
         assert!(state_update_queue.lock().unwrap().len() == 2);
         assert!(state_update_queue.lock().unwrap()[0].update_event == UpdateEvent::Recovery);
@@ -1021,7 +1119,9 @@ mod tests {
             .await;
         // THEN the Recovery mode should not have been removed from the queue
         // But Power::POWER_ON mode should been removed from queue
-        let _ = process_receiver.recv().await;
+        let _ = tokio::time::timeout(Duration::from_secs(1), process_receiver.recv())
+            .await
+            .expect("Timed out waiting for update");
         assert!(state_update_queue.lock().unwrap().len() == 2);
         assert!(state_update_queue.lock().unwrap()[0].update_event == UpdateEvent::Recovery);
         // Check also that the new transaction was queued
@@ -1035,7 +1135,9 @@ mod tests {
             .send(get_state_request_update(Mode::Vehicle, "LOW_POWER".to_string()))
             .await;
         // THEN the Recovery should still be first in the list
-        let _ = process_receiver.recv().await;
+        let _ = tokio::time::timeout(Duration::from_secs(1), process_receiver.recv())
+            .await
+            .expect("Timed out waiting for update");
         assert!(state_update_queue.lock().unwrap().len() == 3);
         assert!(state_update_queue.lock().unwrap()[0].update_event == UpdateEvent::Recovery);
         // Check also that the SHUTDOWN_CANCELLED is still second
@@ -1090,7 +1192,9 @@ mod tests {
         });
 
         // Wait for Recovery to be send
-        let _ = process_receiver.recv().await;
+        let _ = tokio::time::timeout(Duration::from_secs(1), process_receiver.recv())
+            .await
+            .expect("Timed out waiting for update");
         // THEN verify that the current task was cancelled
         assert!(new_cancel.is_cancelled());
     }
@@ -1106,17 +1210,25 @@ mod tests {
         let mut vpm_listener = MockStatesUpdateHandler::default();
         catch_default_mode(&mut vpm_listener);
 
-        // THEN expect subscribe to power updates is called 1 time
+        // THEN expect subscribe to custom updates is called 1 time
         vpm_subscrib.expect_subscribe_to_custom_updates().times(1).returning(|_| Ok(()));
 
         // WHEN
-        let _ = OrchestratorStateUpdatesHandler::new_with_subscriber(
-            Arc::new(vpm_subscrib),
-            Arc::new(vpm_listener),
-            Arc::new(Mutex::new(HashMap::new())),
-            get_mock_persistent_lm_connection(),
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            OrchestratorStateUpdatesHandler::new_with_subscriber(
+                Arc::new(vpm_subscrib),
+                Arc::new(vpm_listener),
+                Arc::new(Mutex::new(HashMap::new())),
+                get_mock_persistent_lm_connection(),
+            ),
         )
         .await;
+        assert!(
+            res.is_ok(),
+            "Timed out waiting for OrchestratorStateUpdatesHandler::new_with_subscriber"
+        );
+        let _client_subscriber = res.unwrap();
     }
 
     #[tokio::test]
@@ -1145,13 +1257,21 @@ mod tests {
         // Catch initial power mode
         vpm_listener.expect_on_state_update().returning(|_, _, _, _| ());
         // WHEN
-        let client_subscriber = OrchestratorStateUpdatesHandler::new_with_subscriber(
-            Arc::new(vpm_subscriber),
-            Arc::new(vpm_listener),
-            Arc::new(Mutex::new(HashMap::new())),
-            get_mock_persistent_lm_connection(),
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            OrchestratorStateUpdatesHandler::new_with_subscriber(
+                Arc::new(vpm_subscriber),
+                Arc::new(vpm_listener),
+                Arc::new(Mutex::new(HashMap::new())),
+                get_mock_persistent_lm_connection(),
+            ),
         )
         .await;
+        assert!(
+            res.is_ok(),
+            "Timed out waiting for OrchestratorStateUpdatesHandler::new_with_subscriber"
+        );
+        let client_subscriber = res.unwrap();
         let result = client_subscriber
             ._state_update_sender
             .send(get_state_request_update(
@@ -1187,7 +1307,9 @@ mod tests {
             .send(get_state_request_update(Mode::Power, SHUTDOWN_CANCELLED.to_string()))
             .await;
         // THEN the custom mode should not have been removed from the queue
-        let _ = process_receiver.recv().await;
+        let _ = tokio::time::timeout(Duration::from_secs(1), process_receiver.recv())
+            .await
+            .expect("Timed out waiting for update");
         assert!(state_update_queue.lock().unwrap().len() == 2);
         assert!(
             state_update_queue.lock().unwrap()[0].update_event
@@ -1223,7 +1345,9 @@ mod tests {
             .send(get_state_request_update(Mode::Power, SHUTDOWN_CANCELLED.to_string()))
             .await;
         // THEN the vehicle mode should not have been removed from the queue
-        let _ = process_receiver.recv().await;
+        let _ = tokio::time::timeout(Duration::from_secs(1), process_receiver.recv())
+            .await
+            .expect("Timed out waiting for update");
         assert!(state_update_queue.lock().unwrap().len() == 2);
         assert!(
             state_update_queue.lock().unwrap()[0].update_event
@@ -1260,7 +1384,9 @@ mod tests {
             .send(get_state_request_update(Mode::Power, SHUTDOWN_CANCELLED.to_string()))
             .await;
         // THEN
-        let _ = process_receiver.recv().await;
+        let _ = tokio::time::timeout(Duration::from_secs(1), process_receiver.recv())
+            .await
+            .expect("Timed out waiting for update");
         assert!(state_update_queue.lock().unwrap().len() == 2);
         // The first item on the queue was the oldest one that wasn't removed
         assert!(
@@ -1297,7 +1423,9 @@ mod tests {
             .send(get_state_request_update(Mode::Power, SHUTDOWN_CANCELLED.to_string()))
             .await;
         // THEN
-        let _ = process_receiver.recv().await;
+        let _ = tokio::time::timeout(Duration::from_secs(1), process_receiver.recv())
+            .await
+            .expect("Timed out waiting for update");
         assert!(state_update_queue.lock().unwrap().len() == 1);
         // The SHUTDOWN_CANCELLED should have been added to the end of the queue
         assert!(
@@ -1332,7 +1460,9 @@ mod tests {
             .send(get_state_request_update(Mode::Power, SHUTDOWN_CANCELLED.to_string()))
             .await;
         // THEN
-        let _ = process_receiver.recv().await;
+        let _ = tokio::time::timeout(Duration::from_secs(1), process_receiver.recv())
+            .await
+            .expect("Timed out waiting for update");
         assert!(state_update_queue.lock().unwrap().len() == 1);
         // The SHUTDOWN_CANCELLED should have been added to the end of the queue
         assert!(
@@ -1368,7 +1498,9 @@ mod tests {
             .send(get_state_request_update(Mode::Power, SHUTDOWN_CANCELLED.to_string()))
             .await;
         // THEN
-        let _ = process_receiver.recv().await;
+        let _ = tokio::time::timeout(Duration::from_secs(1), process_receiver.recv())
+            .await
+            .expect("Timed out waiting for update");
         assert!(state_update_queue.lock().unwrap().len() == 1);
         // The SHUTDOWN_CANCELLED should have been added to the end of the queue
         assert!(
@@ -1411,13 +1543,21 @@ mod tests {
         // Catch SHUTDOWN_CANCELLED
         vpm_listener.expect_on_state_update().returning(|_, _, _, _| ());
 
-        let client_subscriber = OrchestratorStateUpdatesHandler::new_with_subscriber(
-            Arc::new(vpm_subscriber),
-            Arc::new(vpm_listener),
-            Arc::new(Mutex::new(HashMap::new())),
-            get_mock_persistent_lm_connection(),
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            OrchestratorStateUpdatesHandler::new_with_subscriber(
+                Arc::new(vpm_subscriber),
+                Arc::new(vpm_listener),
+                Arc::new(Mutex::new(HashMap::new())),
+                get_mock_persistent_lm_connection(),
+            ),
         )
         .await;
+        assert!(
+            res.is_ok(),
+            "Timed out waiting for OrchestratorStateUpdatesHandler::new_with_subscriber"
+        );
+        let client_subscriber = res.unwrap();
         let res = client_subscriber
             ._state_update_sender
             .send(Arc::new(StateUpdateRequest {
@@ -1430,7 +1570,9 @@ mod tests {
         assert!(res.is_ok());
         // Wait until the Power::ON is being executed so we proceed to cancel it.
         // The test becomes flaky if we don't do this wait.
-        let res = test_receiver.recv().await;
+        let res = tokio::time::timeout(Duration::from_secs(1), test_receiver.recv())
+            .await
+            .expect("Timed out waiting for test receiver");
         assert!(res.is_some());
 
         // WHEN we request to cancel the POWER ON transaction
@@ -1441,7 +1583,9 @@ mod tests {
         assert!(res.is_ok());
 
         // THEN we wait until the transaction was cancelled
-        cancel_t.cancelled().await;
+        tokio::time::timeout(Duration::from_secs(1), cancel_t.cancelled())
+            .await
+            .expect("Timed out waiting for cancellation");
     }
 
     // This test works as follows:
@@ -1492,13 +1636,23 @@ mod tests {
                     assert!(res.is_ok());
                 });
             });
-        let client_subscriber = OrchestratorStateUpdatesHandler::new_with_subscriber(
-            Arc::new(vpm_subscriber),
-            Arc::new(vpm_listener),
-            Arc::new(Mutex::new(HashMap::new())),
-            get_mock_persistent_lm_connection(),
+
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            OrchestratorStateUpdatesHandler::new_with_subscriber(
+                Arc::new(vpm_subscriber),
+                Arc::new(vpm_listener),
+                Arc::new(Mutex::new(HashMap::new())),
+                get_mock_persistent_lm_connection(),
+            ),
         )
         .await;
+        assert!(
+            res.is_ok(),
+            "Timed out waiting for OrchestratorStateUpdatesHandler::new_with_subscriber"
+        );
+        let client_subscriber = res.unwrap();
+
         let cancel_t = CancellationToken::new();
         // We put the POWER::ON transaction in the queue, but it should be cancelled and never executed.
         let _ = client_subscriber
@@ -1519,7 +1673,9 @@ mod tests {
         assert!(res.is_ok());
 
         // THEN the SHUTDOWN_CANCELLED was processed without the POWER::ON being executed
-        let res = finish_test_receiver.recv().await;
+        let res = tokio::time::timeout(Duration::from_secs(2), finish_test_receiver.recv())
+            .await
+            .expect("Timed out waiting for finish test receiver");
         assert!(res.is_some());
     }
 
