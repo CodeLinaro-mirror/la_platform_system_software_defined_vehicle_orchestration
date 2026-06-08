@@ -37,7 +37,6 @@ rust_binary {
     apex_available: [
         "//apex_available:platform",
     ],
-    system_ext_specific: true,
     prefer_rlib: true,
 }
 

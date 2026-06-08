@@ -122,7 +122,6 @@ rust_test {
     auto_gen_config: true,
     test_config_template: ":sdv_authz_enforcement_flag_permissions_only_config_template",
     compile_multilib: "first",
-    system_ext_specific: true,
     prefer_rlib: true,
     // Requires root so the test can perform Binder calls to the lifecycle manager
     require_root: true,
@@ -161,7 +160,6 @@ rust_test {
     auto_gen_config: true,
     test_config_template: ":sdv_authz_enforcement_flag_permissions_only_config_template",
     compile_multilib: "first",
-    system_ext_specific: true,
     prefer_rlib: true,
     // Requires root so the test can perform Binder calls to the lifecycle manager
     require_root: true,
@@ -185,7 +183,6 @@ rust_test {
     auto_gen_config: true,
     test_config_template: ":sdv_authz_enforcement_flag_permissions_only_config_template",
     compile_multilib: "first",
-    system_ext_specific: true,
     prefer_rlib: true,
     // Requires root so the test can perform Binder calls to the lifecycle manager
     require_root: true,
