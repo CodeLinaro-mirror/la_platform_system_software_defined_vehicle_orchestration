@@ -70,19 +70,18 @@ impl Configuration {
         &self,
         orchestration_state: &OrchestrationState,
     ) -> HashMap<Fqin, InstanceState> {
-        self.state_conditions
-            .iter()
-            .filter(|(condition, _)| condition.evaluate(orchestration_state))
-            .map(|(_, instances_states)| instances_states)
-            .fold(HashMap::new(), |mut acc, states| {
-                for (fqin, state) in states.iter() {
-                    acc.entry(fqin.clone())
+        let mut acc: HashMap<&Fqin, InstanceState> = HashMap::new();
+        for (condition, instances_states) in &self.state_conditions {
+            if condition.evaluate(orchestration_state) {
+                for (fqin, state) in instances_states {
+                    acc.entry(fqin)
                         .and_modify(|previous_state| {
                             *previous_state = previous_state.merge_with(state)
                         })
                         .or_insert(state.clone());
                 }
-                acc
-            })
+            }
+        }
+        acc.into_iter().map(|(fqin, state)| (fqin.clone(), state)).collect()
     }
 }
