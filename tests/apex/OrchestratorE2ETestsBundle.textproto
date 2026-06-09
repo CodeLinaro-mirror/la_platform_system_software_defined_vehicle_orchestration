@@ -1,0 +1,82 @@
+# Copyright (C) 2026 The Android Open Source Project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# proto-file:
+# system/software_defined_vehicle/orchestration/distributed_config/src/protos/service_bundle_config.proto
+# proto-message: ServiceBundleConfig
+
+package_name : "com.android.sdv.test.orchestrator"
+service_bundle_name : "OrchestratorE2ETestsBundle"
+instance : "sample-main"
+instance : "crashed-restarted"
+instance : "recover-custom-mode"
+instance : "recover-power-mode"
+instance : "recover-vehicle-mode"
+instance : "crashed-notification"
+
+custom_mode : "CHARGING"
+custom_mode : "E2E-TESTS"
+
+retry_mapping {
+  instance : "crashed-notification"
+  retry_config {max_retries : 2}
+}
+
+# Make sure this instance is not restartable
+retry_mapping {
+  instance : "crashed-restarted"
+  retry_config {max_retries : 0}
+}
+
+group_mapping {
+  group : "monitoring_and_monitored_bundles_started"
+  instance : "crashed-restarted"
+}
+
+state {
+  condition {
+    or {
+      vehicle_state : "VEHICLE_ON"
+      vehicle_state : "LIFE_ON_BOARD"
+      power_state : "ON"
+      custom_state {mode : "CHARGING" state : "ON"}
+    }
+  }
+  instances_states {started : "sample-main"}
+}
+
+# Modes are used in E2E tests. Do not change nor remove.
+state {
+  condition {custom_state {mode : "E2E-TESTS" state : "crashed-restarted"}}
+  instances_states {started : "crashed-restarted"}
+}
+
+state {
+  condition {custom_state {mode : "E2E-TESTS" state : "recover-custom-mode"}}
+  instances_states {started : "recover-custom-mode"}
+}
+
+state {
+  condition {power_state : "ON"}
+  instances_states {started : "recover-power-mode"}
+}
+
+state {
+  condition {vehicle_state : "PARK"}
+  instances_states {started : "recover-vehicle-mode"}
+}
+
+state {
+  condition {custom_state {mode : "E2E-TESTS" state : "crashed-notification"}}
+  instances_states {started : "crashed-notification"}
+}
