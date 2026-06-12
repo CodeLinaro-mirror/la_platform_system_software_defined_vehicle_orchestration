@@ -263,15 +263,16 @@ impl StatesUpdateHandler for OrchestratorEngine {
             debug!("Updating VPM state {mode:?} in config");
             // When setting the initial state of orchestrator, we don't have any value to update.
             // In this case, we just want to evaluate the initial state of the config and enforce the corresponding states.
-            let is_state_updated = config.update_orchestration_state(mode, state, timestamp);
-            if is_state_updated.is_none() {
-                warn!("Update with mode {mode:?} and state {state:?} was prevented due to outdated timestamp");
+            if let Some(states) = config.update_orchestration_state(mode, state, timestamp) {
+                states
+            } else {
+                warn!(
+                    "Update with mode {mode:?} and state {state:?} was prevented due to outdated timestamp"
+                );
                 // As we didn't enforce any new state, we set the dump to the previously enforced mode.
                 *self.dump_state.lock().unwrap() = last_dump;
                 return;
             }
-            // Triggering service bundle lifecycle changes
-            config.get_instances_states()
         };
 
         debug!("Required service instances states are {instances_states:?}");
@@ -366,8 +367,8 @@ mod tests {
         orch: OrchestratorEngine,
     }
 
-    fn create_unused_new_subscriber_receiver(
-    ) -> mpsc::Receiver<binder::Strong<dyn IServiceBundleInstanceStateChangeListener>> {
+    fn create_unused_new_subscriber_receiver()
+    -> mpsc::Receiver<binder::Strong<dyn IServiceBundleInstanceStateChangeListener>> {
         mpsc::channel(1).1
     }
 
@@ -417,8 +418,8 @@ mod tests {
         }
     }
 
-    fn get_mock_crash_notifier_persistent_connection(
-    ) -> Arc<dyn BinderConnectionManager<dyn IServiceBundleCrashNotificationService>> {
+    fn get_mock_crash_notifier_persistent_connection()
+    -> Arc<dyn BinderConnectionManager<dyn IServiceBundleCrashNotificationService>> {
         PersistentBinderConnection::new(move || {
             let mut mock = MockIServiceBundleCrashNotificationService::new();
             mock.expect_subscribe().returning(|_| Ok(()));
