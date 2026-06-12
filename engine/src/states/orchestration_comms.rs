@@ -16,51 +16,25 @@
 //! Abstracts functionality from the Service Discovery Manager so it can
 //! be mocked for unit tests without using the real SD implementation.
 
+use std::sync::Arc;
+
 use futures::StreamExt;
 use log::{debug, warn};
 use mockall::automock;
-use sdv_comms::id::ServiceFqin;
-use sdv_comms::sd::ServiceDiscoveryManager;
-use sdv_comms::sd::ServiceUnitChangeEvent as CommsServiceUnitChangeEvent;
-use sdv_comms::sd::ServiceUnitDefinition;
-use sdv_comms::sd::UnitChangeEventStream;
-use sdv_comms::sd::UnitNameDiscoveryArgs;
-use sdv_comms::sd::UnitType;
-use sdv_mw_rs_com_android_sdv_orchestrator_orchestrator_service_bundle::{
-    OrchestratorServiceBundle, PublisherDescriptors,
+use sdv_comms::sd::{
+    ServiceDiscoveryManager, ServiceUnitChangeEvent as CommsServiceUnitChangeEvent,
+    UnitChangeEventStream, UnitNameDiscoveryArgs,
 };
-use sdv_mw_rs_comms::Communicate;
-use sdv_mw_rs_comms::Publication;
-use sdv_mw_rs_comms::Publisher;
-use sdv_mw_rs_comms::UnitQuery;
+use sdv_mw_rs_comms::{Communicate, Publication, UnitQuery};
 use sdv_mw_rs_sdv_comms::SdvComms;
-use sdv_orch_api_stable::global_custom_modes::GlobalCustomStateChange;
-use sdv_status_rs::SdvResult;
-use sdv_status_rs::SdvStatus;
-use sdv_status_rs::SdvStatusCode;
-use std::sync::Arc;
+use sdv_status_rs::{SdvResult, SdvStatus, SdvStatusCode};
 use tokio::sync::mpsc::Sender;
 
 #[automock]
 #[async_trait::async_trait]
 /// Wrapper used to mock the Comm stack in tests.
 pub(crate) trait OrchestrationComms: Send + Sync {
-    async fn get_orch_service_bundle(
-        &self,
-        servers: (
-            std::sync::Arc<dyn com_android_sdv_orchestrator_custom_state_service_rpc::Interface>,
-        ),
-    ) -> SdvResult<OrchestratorServiceBundle>;
-
-    async fn get_custom_modes_publisher(&self) -> SdvResult<Publisher<GlobalCustomStateChange>>;
-
     async fn get_publication(&self, query: &UnitQuery) -> SdvResult<Arc<dyn Publication>>;
-
-    async fn subscribe_service_unit_change_by_type(
-        &self,
-        sender: Sender<ServiceUnitChangeEvent>,
-        unit_type: UnitType,
-    ) -> SdvResult<()>;
 
     async fn subscribe_service_unit_change_by_name(
         &self,
@@ -71,29 +45,12 @@ pub(crate) trait OrchestrationComms: Send + Sync {
 
 #[derive(Debug)]
 /// Represents the ServiceUnitChangeEvent needed by orchestrator.
-/// Captures the service unit name and the Fqin of every registered/unregistered bundles.
 pub(crate) enum ServiceUnitChangeEvent {
-    /// A new Service Unit was registered with the given unit name and Fqin.
-    Registered(ServiceUnitIdentity),
+    /// A new Service Unit was registered.
+    Registered,
 
-    /// A Service Unit with the given unit name and Fqin was unregistered.
-    Unregistered(ServiceUnitIdentity),
-}
-
-#[derive(Debug)]
-/// Captures the service unit name and the Fqin of every registered/unregistered bundles.
-pub(crate) struct ServiceUnitIdentity {
-    pub(crate) name: String,
-    pub(crate) fqin: ServiceFqin,
-}
-
-impl From<ServiceUnitDefinition> for ServiceUnitIdentity {
-    fn from(sud: ServiceUnitDefinition) -> Self {
-        ServiceUnitIdentity {
-            name: sud.get_unit_identifier().get_unit_name().to_string(),
-            fqin: sud.get_service_bundle_identity().get_fqin().clone(),
-        }
-    }
+    /// A Service Unit was unregistered.
+    Unregistered,
 }
 
 async fn handle_unit_change_stream(
@@ -110,9 +67,7 @@ async fn handle_unit_change_stream(
                         unit_name,
                         sud.get_service_bundle_identity().get_fqin().get_sdv_vm_name()
                     );
-                    let res = sender
-                        .send(ServiceUnitChangeEvent::Registered(ServiceUnitIdentity::from(sud)))
-                        .await;
+                    let res = sender.send(ServiceUnitChangeEvent::Registered).await;
                     if let Err(err) = res {
                         warn!(
                             "Error subscribing to new publisher of Unit Type {unit_name:?} with error {err:?}"
@@ -125,9 +80,7 @@ async fn handle_unit_change_stream(
                         unit_name,
                         sud.get_service_bundle_identity().get_fqin().get_sdv_vm_name()
                     );
-                    let res = sender
-                        .send(ServiceUnitChangeEvent::Unregistered(ServiceUnitIdentity::from(sud)))
-                        .await;
+                    let res = sender.send(ServiceUnitChangeEvent::Unregistered).await;
                     if let Err(err) = res {
                         warn!(
                             "Error unregistering new publisher of Unit Type {unit_name:?} with error: {err:?}"
@@ -156,40 +109,8 @@ async fn handle_unit_change_stream(
 
 #[async_trait::async_trait]
 impl OrchestrationComms for SdvComms {
-    async fn get_orch_service_bundle(
-        &self,
-        servers: (
-            std::sync::Arc<dyn com_android_sdv_orchestrator_custom_state_service_rpc::Interface>,
-        ),
-    ) -> SdvResult<OrchestratorServiceBundle> {
-        OrchestratorServiceBundle::builder()
-            .set_comms(Arc::new(self.clone()))
-            .set_server_com_android_sdv_orchestrator_custom_state_service(servers.0)
-            .build()
-            .await
-    }
-
-    async fn get_custom_modes_publisher(&self) -> SdvResult<Publisher<GlobalCustomStateChange>> {
-        sdv_mw_clientlib::create_publisher(
-            self,
-            PublisherDescriptors::<GlobalCustomStateChange>::COM_ANDROID_SDV_ORCHESTRATOR_GLOBAL_CUSTOM_STATE_CHANGE_UNIQUE,
-        )
-        .await
-    }
-
     async fn get_publication(&self, query: &UnitQuery) -> SdvResult<Arc<dyn Publication>> {
         self.find_publication(query).await
-    }
-
-    async fn subscribe_service_unit_change_by_type(
-        &self,
-        sender: Sender<ServiceUnitChangeEvent>,
-        unit_type: UnitType,
-    ) -> SdvResult<()> {
-        let service_discovery_manager = ServiceDiscoveryManager::new(self.context);
-        let stream =
-            service_discovery_manager.subscribe_service_unit_change_by_type(&unit_type).await;
-        handle_unit_change_stream(sender, unit_type.get_unit_type_name(), stream).await
     }
 
     async fn subscribe_service_unit_change_by_name(
