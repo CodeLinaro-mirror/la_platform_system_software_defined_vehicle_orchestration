@@ -15,7 +15,6 @@
  */
 
 //! Exposes mocks used for unit tests.
-pub mod custom_modes_publication;
 pub mod dumpsys_lm_mocks;
 pub mod mock_all_lm_manager_wrapper;
 pub mod mock_lm_with_interceptor;
