@@ -183,7 +183,7 @@ impl Agent {
                     warn!("Retrying LM crash notifier binder connection: {error}");
                     Self::get_crash_notification_binder()
                 });
-        debug!("Successfully fetched LM crash notification binder");
+        debug!("(TEST_LOG) Successfully fetched LM crash notification binder");
 
         res
     }
@@ -203,7 +203,7 @@ impl LifecycleManagerFetcher for LMBinder {
             warn!("Retrying LM lifecycle manager binder connection: {error}");
             self.get_lm()
         });
-        debug!("Successfully fetched LM lifecycle manager binder");
+        debug!("(TEST_LOG) Successfully fetched LM lifecycle manager binder");
 
         result
     }

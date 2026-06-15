@@ -98,9 +98,7 @@ pub struct TransitionRequest {
 }
 
 macro_rules! lm {
-    ($owner:expr_2021) => {{
-        $owner.get_binder().lock().unwrap()
-    }};
+    ($owner:expr_2021) => {{ $owner.get_binder().lock().unwrap() }};
 }
 
 #[automock]
@@ -632,7 +630,9 @@ impl InstanceManager {
                 debug!("Requesting started state for service bundle {fqin:?}");
                 let lm = lm!(connection).clone();
                 let res = lm.startService(fqin);
-                info!("Request for moving service bundle {fqin:?} to STARTED state was {res:?}");
+                info!(
+                    "(TEST_LOG) Request for moving service bundle {fqin:?} to STARTED state was {res:?}"
+                );
                 res
             }
             InstanceState::Destroyed => {

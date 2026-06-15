@@ -96,7 +96,7 @@ impl IServiceBundleCrashNotificationCallbackAsyncServer for OrchestratorEngine {
     async fn onServiceBundleCrash(&self, fqin: &ServiceFqin) -> binder::Result<()> {
         // Do not change this log as it's used in the SdvE2EOrchestrationBundleRestartedAfterCrashNotificationTest e2e test
         // to verify that the LM crash notification binder API works as expected.
-        info!("Service bundle crashed for fqin: {fqin:?}");
+        info!("(TEST_LOG) Service bundle crashed for fqin: {fqin:?}");
 
         let instance = Fqin::from_lm_fqin(fqin);
         let instance_manager = {
@@ -111,7 +111,7 @@ impl IServiceBundleCrashNotificationCallbackAsyncServer for OrchestratorEngine {
         if !instance_manager.is_restartable() {
             instance_manager.handle_non_restartable_bundle_crash();
             // Log is used in e2e tests. Please do not change, or update e2e tests if necessary.
-            warn!("Bundle with {:?} has crashed, but it is not restartable.", instance);
+            warn!("(TEST_LOG) Bundle with {:?} has crashed, but it is not restartable.", instance);
         } else {
             instance_manager.orchestrate_restart();
         }
@@ -280,7 +280,9 @@ impl StatesUpdateHandler for OrchestratorEngine {
         if cancelled {
             info!("Finished enforcing states after cancellation.");
         } else {
-            info!("Finished enforcing mode '{mode:?}' with state '{state:?}'. successfully.");
+            info!(
+                "(TEST_LOG) Finished enforcing mode '{mode:?}' with state '{state:?}'. successfully."
+            );
         }
 
         *self.dump_state.lock().unwrap() =
@@ -315,7 +317,9 @@ impl StatesUpdateHandler for OrchestratorEngine {
         if cancelled {
             info!("Finished enforcing states after cancellation.");
         } else {
-            info!("Finished enforcing mode '{event:?}' with state '\"{state}\"'. successfully.");
+            info!(
+                "(TEST_LOG) Finished enforcing mode '{event:?}' with state '\"{state}\"'. successfully."
+            );
         }
 
         *self.dump_state.lock().unwrap() = Some(format!("Finished: {state}"));
