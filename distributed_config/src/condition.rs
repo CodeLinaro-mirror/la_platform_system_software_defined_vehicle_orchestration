@@ -20,7 +20,7 @@ use crate::orchestration_state::OrchestrationState;
 use log::warn;
 use sdv_orch_dist_config_proto::common::CustomState;
 use sdv_orch_dist_config_proto::common::{
-    condition::Root, Condition as ConditionProto, Expression,
+    Condition as ConditionProto, Expression, condition::Root,
 };
 use sdv_orchestration_common::mode::Mode;
 use std::ops::{BitAnd, BitOr, Not};
@@ -55,6 +55,29 @@ pub enum Condition {
 }
 
 impl Condition {
+    pub fn get_dependent_modes(&self) -> Vec<&Mode> {
+        let mut modes = Vec::new();
+        self.collect_dependent_modes(&mut modes);
+        modes
+    }
+
+    fn collect_dependent_modes<'a>(&'a self, modes: &mut Vec<&'a Mode>) {
+        match self {
+            Condition::State { mode, .. } => {
+                modes.push(mode);
+            }
+            Condition::And { arguments } | Condition::Or { arguments } => {
+                for arg in arguments {
+                    arg.collect_dependent_modes(modes);
+                }
+            }
+            Condition::Not { condition } => {
+                condition.collect_dependent_modes(modes);
+            }
+            Condition::Empty => {}
+        }
+    }
+
     pub fn new(condition_proto: &ConditionProto) -> Self {
         Self::from_proto(condition_proto).unwrap_or(Self::Empty)
     }
@@ -565,5 +588,30 @@ mod tests {
         assert!(!not_true.evaluate(&orchestration_state()));
         assert!(not_false.evaluate(&orchestration_state()));
         assert!(!not_undefined.evaluate(&orchestration_state()));
+    }
+
+    #[test]
+    fn test_get_dependent_modes() {
+        let condition = Condition::And {
+            arguments: vec![
+                Condition::State { mode: Mode::Power, state: "ON".to_string() },
+                Condition::Or {
+                    arguments: vec![
+                        Condition::State { mode: Mode::Vehicle, state: "DRIVING".to_string() },
+                        Condition::Not {
+                            condition: Box::new(Condition::State {
+                                mode: Mode::Custom("foo".to_string()),
+                                state: "bar".to_string(),
+                            }),
+                        },
+                    ],
+                },
+            ],
+        };
+        let dependent_modes = condition.get_dependent_modes();
+        assert_eq!(dependent_modes.len(), 3);
+        assert_eq!(dependent_modes[0], &Mode::Power);
+        assert_eq!(dependent_modes[1], &Mode::Vehicle);
+        assert_eq!(dependent_modes[2], &Mode::Custom("foo".to_string()));
     }
 }

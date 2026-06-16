@@ -60,10 +60,10 @@ fn update_timestamp(
 impl Evaluator {
     /// Create a new evaluator.
     pub fn new(vm_config_path: Option<String>, service_bundle_config_paths: &[&str]) -> Self {
-        Self {
-            configuration: Configuration::new(vm_config_path, service_bundle_config_paths),
-            orchestration_state: OrchestrationState::new(),
-        }
+        let configuration = Configuration::new(vm_config_path, service_bundle_config_paths);
+        let orchestration_state = OrchestrationState::new();
+
+        Self { configuration, orchestration_state }
     }
 
     /// Update the current orchestration state given the timestamps.
@@ -89,7 +89,9 @@ impl Evaluator {
         if update_timestamp(prev_timestamp.as_ref(), timestamp.as_ref()) {
             self.orchestration_state.insert(mode.clone(), (state.to_string(), timestamp));
             self.back_up_orch_state();
-            Some(self.get_instances_states())
+
+            self.configuration.update_cache(mode, &self.orchestration_state);
+            Some(self.configuration.get_cached_instances_states().clone())
         } else {
             None
         }
@@ -124,7 +126,9 @@ impl Evaluator {
         let tmp_exists = fs::exists(MODES_STATE_BACKUP_TMP_FILE_PATH);
         if tmp_exists.unwrap_or(false) {
             // This means there was a problem when renaming the tmp file to the persistent file.
-            warn!("Tmp back up of custom modes exists, renaming to persistent file and restoring modes.");
+            warn!(
+                "Tmp back up of custom modes exists, renaming to persistent file and restoring modes."
+            );
             match fs::rename(MODES_STATE_BACKUP_TMP_FILE_PATH, MODES_STATE_BACKUP_FILE_PATH) {
                 Ok(_) => {
                     self.try_restore_modes_from_path(MODES_STATE_BACKUP_FILE_PATH);
@@ -132,7 +136,7 @@ impl Evaluator {
                 Err(err) => {
                     warn!(
                         "Failed to store back up of modes to persistent file: {err:?}. Restoring modes from tmp file."
-                        );
+                    );
                     self.try_restore_modes_from_path(MODES_STATE_BACKUP_TMP_FILE_PATH);
                 }
             }
@@ -161,6 +165,7 @@ impl Evaluator {
                     for (mode, value) in modes {
                         self.orchestration_state.insert(mode.clone(), value.clone());
                     }
+                    self.recompute_cache_and_states();
                 }
                 Err(err) => {
                     warn!("Failed to restore previous orch state from file {path}: {err}");
@@ -175,7 +180,11 @@ impl Evaluator {
     #[instrument(skip(self))]
     /// Get the state of service bundle instances corresponding to the current orchestration state.
     pub fn get_instances_states(&self) -> HashMap<Fqin, InstanceState> {
-        self.configuration.get_instances_states(&self.orchestration_state)
+        self.configuration.get_cached_instances_states().clone()
+    }
+
+    fn recompute_cache_and_states(&mut self) {
+        self.configuration.recompute_cache_and_states(&self.orchestration_state);
     }
 
     /// Returns the custom modes from the orchestrator configuration
@@ -980,9 +989,11 @@ mod tests {
         let res = evaluator.dump(&mut buffer, &[]);
         // THEN
         assert!(res.is_ok());
-        assert!(Regex::new(r#"Power(\s)+ON(\s)+-"#)
-            .unwrap()
-            .is_match(&String::from_utf8(buffer).unwrap()));
+        assert!(
+            Regex::new(r#"Power(\s)+ON(\s)+-"#)
+                .unwrap()
+                .is_match(&String::from_utf8(buffer).unwrap())
+        );
     }
 
     #[test]
@@ -997,9 +1008,11 @@ mod tests {
         let res = evaluator.dump(&mut buffer, &[]);
         // THEN
         assert!(res.is_ok());
-        assert!(Regex::new(r#"Vehicle(\s)+PARK(\s)+-"#)
-            .unwrap()
-            .is_match(&String::from_utf8(buffer).unwrap()));
+        assert!(
+            Regex::new(r#"Vehicle(\s)+PARK(\s)+-"#)
+                .unwrap()
+                .is_match(&String::from_utf8(buffer).unwrap())
+        );
     }
 
     #[test]
@@ -1019,9 +1032,11 @@ mod tests {
         let res = evaluator.dump(&mut buffer, &[]);
         // THEN
         assert!(res.is_ok());
-        assert!(Regex::new(r#"Custom\("Test"\)(\s)+Val(\s)+10 \(scs\) 15 \(ns\)"#)
-            .unwrap()
-            .is_match(&String::from_utf8(buffer).unwrap()));
+        assert!(
+            Regex::new(r#"Custom\("Test"\)(\s)+Val(\s)+10 \(scs\) 15 \(ns\)"#)
+                .unwrap()
+                .is_match(&String::from_utf8(buffer).unwrap())
+        );
     }
 
     #[test]
@@ -1052,9 +1067,9 @@ mod tests {
         // THEN
         assert!(res.is_ok());
         assert!(Regex::new(r#"Created(\s)+sdv.test/TestBundle2/left"#).unwrap().is_match(&buf_str));
-        assert!(Regex::new(r#"Created(\s)+sdv.test/TestBundle2/right"#)
-            .unwrap()
-            .is_match(&buf_str));
+        assert!(
+            Regex::new(r#"Created(\s)+sdv.test/TestBundle2/right"#).unwrap().is_match(&buf_str)
+        );
         // We also want to verify that the bundles were sorted
         assert!(Regex::new(r#"left(.|\s)*right"#).unwrap().captures(&buf_str).is_some());
     }
@@ -1073,9 +1088,9 @@ mod tests {
         // THEN
         assert!(res.is_ok());
         assert!(Regex::new(r#"Started(\s)+sdv.test/TestBundle2/left"#).unwrap().is_match(&buf_str));
-        assert!(Regex::new(r#"Destroyed(\s)+sdv.test/TestBundle2/right"#)
-            .unwrap()
-            .is_match(&buf_str));
+        assert!(
+            Regex::new(r#"Destroyed(\s)+sdv.test/TestBundle2/right"#).unwrap().is_match(&buf_str)
+        );
         // We also want to verify that the bundles were sorted
         assert!(Regex::new(r#"left(.|\s)*right"#).unwrap().captures(&buf_str).is_some());
     }
