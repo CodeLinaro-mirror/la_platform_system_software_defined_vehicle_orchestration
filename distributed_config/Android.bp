@@ -21,6 +21,7 @@ rust_protobuf {
     crate_name: "sdv_orch_dist_config_proto",
     protos: ["src/protos/*.proto"],
     source_stem: "orch_dist_config_proto",
+    host_supported: true,
 }
 
 rust_defaults {
