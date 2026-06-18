@@ -17,37 +17,63 @@
 
 # SDV orchestration sample with Rust service bundle.
 sdv_service_bundle_metadata {
-  name: "OrchestratorSampleRustServiceBundle"
-  version_number: 0
-  version_name: "0.1 Alpha"
-  native_library_path: "lib64/liboem_orchestrator_service_bundle_rust_sample.so"
-  orchestration_config_path: "etc/config/orchestration/OrchestratorSampleRustServiceBundle.textproto"
+  name : "OrchestratorSampleRustServiceBundle"
+  version_number : 0
+  version_name : "0.1 Alpha"
+  native_library_path : "lib64/"
+                        "liboem_orchestrator_service_bundle_rust_sample.so"
+  orchestration_config_path : "etc/config/orchestration/"
+                              "OrchestratorSampleRustServiceBundle.textproto"
 }
 
 # SDV orchestration sample with C++ service bundle.
 sdv_service_bundle_metadata {
-  name: "OrchestratorSampleCppServiceBundle"
-  version_number: 0
-  version_name: "0.1 Alpha"
-  native_library_path: "lib64/liboem_orchestrator_service_bundle_cpp_sample.so"
-  orchestration_config_path: "etc/config/orchestration/OrchestratorSampleCppServiceBundle.textproto"
-  authorization_policy_path: "etc/config/permissions/OrchestratorSampleCppServiceBundle.textproto"
+  name : "OrchestratorSampleCppServiceBundle"
+  version_number : 0
+  version_name : "0.1 Alpha"
+  native_library_path : "lib64/liboem_orchestrator_service_bundle_cpp_sample.so"
+  orchestration_config_path : "etc/config/orchestration/"
+                              "OrchestratorSampleCppServiceBundle.textproto"
+  authorization_policy_path : "etc/config/permissions/"
+                              "OrchestratorSampleCppServiceBundle.textproto"
 }
 
-# SDV orchestration sample with C++ service bundle.
 sdv_service_bundle_metadata {
-  name: "OrchSampleInitialPowerState"
-  version_number: 0
-  version_name: "0.1 Alpha"
-  native_library_path: "lib64/liboem_orchestrator_service_bundle_rust_sample.so"
-  orchestration_config_path: "etc/config/orchestration/OrchSampleInitialPowerState.textproto"
+  name : "OrchSampleInitialPowerState"
+  version_number : 0
+  version_name : "0.1 Alpha"
+  native_library_path : "lib64/"
+                        "liboem_orchestrator_service_bundle_rust_sample.so"
+  orchestration_config_path : "etc/config/orchestration/"
+                              "OrchSampleInitialPowerState.textproto"
 }
 
-# SDV orchestration sample with C++ service bundle.
 sdv_service_bundle_metadata {
-  name: "OrchTestServiceBundle"
-  version_number: 0
-  version_name: "0.1 Alpha"
-  native_library_path: "etc/sdv_service_bundles_manifest.textproto"
-  authorization_policy_path: "etc/config/permissions/OrchTestServiceBundle.textproto"
+  name : "OrchTestServiceBundle"
+  version_number : 0
+  version_name : "0.1 Alpha"
+  native_library_path : "lib64/liboem_orchestrator_service_bundle_cpp_sample.so"
+  authorization_policy_path : "etc/config/permissions/"
+                              "OrchTestServiceBundle.textproto"
+}
+
+# Service bundle for Orchestrator E2E tests.
+sdv_service_bundle_metadata {
+  name : "OrchestratorE2ETestsBundle"
+  version_number : 0
+  version_name : "0.1 Alpha"
+  native_library_path : "lib64/liboem_orchestrator_service_bundle_cpp_sample.so"
+  orchestration_config_path : "etc/config/orchestration/"
+                              "OrchestratorE2ETestsBundle.textproto"
+}
+
+# Service bundle to handle permissions for the binary that sends custom modes
+# updates.
+sdv_service_bundle_metadata {
+  name : "CustomStateSampleServiceBundle"
+  version_number : 0
+  version_name : "0.1 Alpha"
+  native_library_path : "lib64/liboem_orchestrator_service_bundle_cpp_sample.so"
+  authorization_policy_path : "etc/config/permissions/"
+                              "CustomStateSampleServiceBundle.textproto"
 }

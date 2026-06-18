@@ -43,6 +43,8 @@ apex {
         "OrchestratorSampleCppServiceBundle-permissions-config",
         "OrchSampleInitialPowerState-orch-config",
         "OrchTestServiceBundle-permissions-config",
+        "OrchestratorE2ETestsBundle-orch-config",
+        "CustomStateSampleServiceBundle-permissions-config",
     ],
     // Name of the apex_key module that provides the private key to sign the APEX bundle.
     key: "com.android.sdv.test.orchestrator_key",
@@ -80,6 +82,15 @@ prebuilt_etc {
     sub_dir: "config/orchestration",
     // Disable direct installation of the manifest to one of the partitions.
     // The manifest will be used only inside of service bundles registry apexes.
+    installable: false,
+}
+
+// File with the orchestration configuration of service bundle is stored in the apex.
+prebuilt_etc {
+    name: "OrchestratorE2ETestsBundle-orch-config",
+    src: "OrchestratorE2ETestsBundle.textproto",
+    filename: "OrchestratorE2ETestsBundle.textproto",
+    sub_dir: "config/orchestration",
     installable: false,
 }
 
@@ -128,6 +139,15 @@ prebuilt_etc {
     sub_dir: "config/permissions",
     // Disable direct installation of the manifest to one of the partitions.
     // The manifest will be used only inside of service bundles registry apexes.
+    installable: false,
+}
+
+// File with the permissions configuration of service bundle is stored in the apex.
+prebuilt_etc {
+    name: "CustomStateSampleServiceBundle-permissions-config",
+    src: "permissions/CustomStateSampleServiceBundle.textproto",
+    filename: "CustomStateSampleServiceBundle.textproto",
+    sub_dir: "config/permissions",
     installable: false,
 }
 
