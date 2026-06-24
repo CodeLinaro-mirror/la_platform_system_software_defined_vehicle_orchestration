@@ -14,287 +14,213 @@
 # proto-file: system/software_defined_vehicle/orchestration/src/distributed_config/protos/service_bundle_config.proto
 # proto-message: ServiceBundleConfig
 
-service_bundle_name: "OrchestratorSampleRustServiceBundle"
-package_name: "com.android.sdv.test.orchestrator"
+service_bundle_name : "OrchestratorSampleRustServiceBundle"
+package_name : "com.android.sdv.test.orchestrator"
+custom_mode : "RUST-TESTS"
+custom_mode : "E2E-TESTS"
 # Instances for rust integration tests
-instance: "sample-main-no-conditions"
-instance: "panic-create-restarts"
-instance: "panic-create-no-restarts"
-instance: "panic-start-no-restarts"
-instance: "panic-start-restarts"
-instance: "lifecycle"
-instance: "lifecycle-destroy"
-instance: "panic-stop-no-restarts"
-instance: "panic-stop-restarts"
-instance: "panic-destroy-no-restarts"
-instance: "panic-destroy-restarts"
-instance: "panic-create-on-start-restarts"
+instance : "sample-main-no-conditions"
+instance : "panic-create-restarts"
+instance : "panic-create-no-restarts"
+instance : "panic-start-no-restarts"
+instance : "panic-start-restarts"
+instance : "lifecycle"
+instance : "lifecycle-destroy"
+instance : "panic-stop-no-restarts"
+instance : "panic-stop-restarts"
+instance : "panic-destroy-no-restarts"
+instance : "panic-destroy-restarts"
+instance : "panic-create-on-start-restarts"
 # Instances for python e2e tests
-instance: "crash-on-create-no-restarts"
-instance: "crash-on-create-restarts"
-instance: "crash-on-start-no-restarts"
-instance: "crash-on-start-restarts"
-instance: "crash-on-start-default-retries"
-instance: "crash-on-start-long-recovery"
-
+instance : "crash-on-create-no-restarts"
+instance : "crash-on-create-restarts"
+instance : "crash-on-start-no-restarts"
+instance : "crash-on-start-restarts"
+instance : "crash-on-start-default-retries"
+instance : "crash-on-start-long-recovery"
 
 # Modes are used in rust integration tests. Do not change nor remove.
-state {
-  instances_states {
-    started: "sample-main-no-conditions"
-  }
-}
+state {instances_states {started : "sample-main-no-conditions"}}
 
 retry_mapping {
-  instance: "panic-create-restarts"
-  instance: "panic-start-restarts"
-  instance: "panic-destroy-restarts"
-  instance: "panic-stop-restarts"
-  instance: "panic-create-on-start-restarts"
-  retry_config { max_retries: 1 }
+  instance : "panic-create-restarts"
+  instance : "panic-start-restarts"
+  instance : "panic-destroy-restarts"
+  instance : "panic-stop-restarts"
+  instance : "panic-create-on-start-restarts"
+  retry_config {max_retries : 1}
 }
 
 # Instance max_retries is big to have enough time to capture it as recovering.
 retry_mapping {
-  instance: "crash-on-start-long-recovery"
-  retry_config { max_retries: 10 }
+  instance : "crash-on-start-long-recovery"
+  retry_config {max_retries : 10}
 }
 
 retry_mapping {
-  instance: "panic-create-no-restarts"
-  instance: "panic-start-no-restarts"
-  instance: "panic-stop-no-restarts"
-  instance: "panic-destroy-no-restarts"
-  retry_config { max_retries: 0 }
+  instance : "panic-create-no-restarts"
+  instance : "panic-start-no-restarts"
+  instance : "panic-stop-no-restarts"
+  instance : "panic-destroy-no-restarts"
+  retry_config {max_retries : 0}
 }
 
 state {
   condition {
-    custom_state {
-        mode: "LIFECYCLE"
-        state: "panic-create-no-restarts"
-    }
+    custom_state {mode : "RUST-TESTS" state : "panic-create-no-restarts"}
   }
-  instances_states {
-      created: "panic-create-no-restarts"
-  }
+  instances_states {created : "panic-create-no-restarts"}
 }
 
-
 state {
-  condition {
-    custom_state {
-        mode: "LIFECYCLE"
-        state: "panic-create-restarts"
-    }
-  }
-  instances_states {
-      created: "panic-create-restarts"
-  }
+  condition {custom_state {mode : "RUST-TESTS" state : "panic-create-restarts"}}
+  instances_states {created : "panic-create-restarts"}
 }
 
 state {
   condition {
-    custom_state {
-        mode: "LIFECYCLE"
-        state: "panic-start-no-restarts"
-    }
+    custom_state {mode : "RUST-TESTS" state : "panic-start-no-restarts"}
   }
-  instances_states {
-      started: "panic-start-no-restarts"
-  }
+  instances_states {started : "panic-start-no-restarts"}
 }
 
 state {
-  condition {
-    custom_state {
-        mode: "LIFECYCLE"
-        state: "panic-start-restarts"
-    }
-  }
-  instances_states {
-      started: "panic-start-restarts"
-  }
+  condition {custom_state {mode : "RUST-TESTS" state : "panic-start-restarts"}}
+  instances_states {started : "panic-start-restarts"}
 }
 
 # These instances will always be created until the state is changed.
 state {
   instances_states {
-      created: "panic-start-no-restarts"
-      created: "panic-start-restarts"
-      created: "lifecycle-destroy"
-      started: "panic-destroy-no-restarts"
-      started: "panic-destroy-restarts"
+    created : "panic-start-no-restarts"
+    created : "panic-start-restarts"
+    created : "lifecycle-destroy"
+    started : "panic-destroy-no-restarts"
+    started : "panic-destroy-restarts"
   }
 }
 
 state {
   condition {
-    custom_state {
-        mode: "LIFECYCLE"
-        state: "panic-stop-no-restarts-start"
-    }
+    custom_state {mode : "RUST-TESTS" state : "panic-stop-no-restarts-start"}
   }
-  instances_states {
-      started: "panic-stop-no-restarts"
+  instances_states {started : "panic-stop-no-restarts"}
+}
+
+state {
+  condition {
+    custom_state {mode : "RUST-TESTS" state : "panic-stop-no-restarts"}
   }
+  instances_states {created : "panic-stop-no-restarts"}
+}
+
+state {
+  condition {
+    custom_state {mode : "RUST-TESTS" state : "panic-stop-restarts-start"}
+  }
+  instances_states {started : "panic-stop-restarts"}
+}
+
+state {
+  condition {custom_state {mode : "RUST-TESTS" state : "panic-stop-restarts"}}
+  instances_states {created : "panic-stop-restarts"}
 }
 
 state {
   condition {
     custom_state {
-        mode: "LIFECYCLE"
-        state: "panic-stop-no-restarts"
+      mode : "RUST-TESTS"
+      state : "panic-create-on-start-restarts-start"
     }
   }
-  instances_states {
-      created: "panic-stop-no-restarts"
-  }
+  instances_states {started : "panic-create-on-start-restarts"}
 }
 
 state {
   condition {
-    custom_state {
-        mode: "LIFECYCLE"
-        state: "panic-stop-restarts-start"
-    }
+    custom_state {mode : "RUST-TESTS" state : "panic-destroy-no-restarts"}
   }
-  instances_states {
-      started: "panic-stop-restarts"
-  }
+  instances_states {destroyed : "panic-destroy-no-restarts"}
 }
 
 state {
   condition {
-    custom_state {
-        mode: "LIFECYCLE"
-        state: "panic-stop-restarts"
-    }
+    custom_state {mode : "RUST-TESTS" state : "panic-destroy-restarts"}
   }
-  instances_states {
-      created: "panic-stop-restarts"
-  }
+  instances_states {destroyed : "panic-destroy-restarts"}
 }
 
 state {
-  condition {
-    custom_state {
-        mode: "LIFECYCLE"
-        state: "panic-create-on-start-restarts-start"
-    }
-  }
-  instances_states {
-      started: "panic-create-on-start-restarts"
-  }
+  condition {custom_state {mode : "RUST-TESTS" state : "create"}}
+  instances_states {created : "lifecycle"}
 }
 
 state {
-  condition {
-    custom_state {
-        mode: "LIFECYCLE"
-        state: "panic-destroy-no-restarts"
-    }
-  }
-  instances_states {
-      destroyed: "panic-destroy-no-restarts"
-  }
+  condition {custom_state {mode : "RUST-TESTS" state : "start"}}
+  instances_states {started : "lifecycle"}
 }
 
 state {
-  condition {
-    custom_state {
-        mode: "LIFECYCLE"
-        state: "panic-destroy-restarts"
-    }
-  }
-  instances_states {
-      destroyed: "panic-destroy-restarts"
-  }
-}
-
-state {
-  condition {
-    custom_state {
-        mode: "LIFECYCLE"
-        state: "create"
-    }
-  }
-  instances_states {
-      created: "lifecycle"
-  }
-}
-
-state {
-  condition {
-    custom_state {
-        mode: "LIFECYCLE"
-        state: "start"
-    }
-  }
-  instances_states {
-      started: "lifecycle"
-  }
-}
-
-state {
-  condition {
-    custom_state {
-        mode: "LIFECYCLE"
-        state: "destroy"
-    }
-  }
-  instances_states {
-      destroyed: "lifecycle-destroy"
-  }
+  condition {custom_state {mode : "RUST-TESTS" state : "destroy"}}
+  instances_states {destroyed : "lifecycle-destroy"}
 }
 
 # Modes are used in E2E tests. Do not change nor remove.
 retry_mapping {
-  instance: "crash-on-create-no-restarts"
-  instance: "crash-on-start-no-restarts"
-  retry_config { max_retries: 0 }
+  instance : "crash-on-create-no-restarts"
+  instance : "crash-on-start-no-restarts"
+  retry_config {max_retries : 0}
 }
 
 retry_mapping {
-  instance: "crash-on-create-restarts"
-  instance: "crash-on-start-restarts"
-  retry_config { max_retries: 1 }
-}
-
-state {
-  condition { custom_state { mode: "E2E-TESTS" state: "crash-on-create-restarts" } }
-  instances_states { created: "crash-on-create-restarts" }
-}
-
-state {
-  condition { custom_state { mode: "E2E-TESTS" state: "crash-on-create-no-restarts" } }
-  instances_states { created: "crash-on-create-no-restarts" }
-}
-
-state {
-  instances_states { created: "crash-on-start-no-restarts" created: "crash-on-start-restarts" }
-}
-
-state {
-  condition { custom_state { mode: "E2E-TESTS" state: "crash-on-start-no-restarts" } }
-  instances_states { started: "crash-on-start-no-restarts" }
-}
-
-state {
-  condition { custom_state { mode: "E2E-TESTS" state: "crash-on-start-restarts" } }
-  instances_states { started: "crash-on-start-restarts" }
+  instance : "crash-on-create-restarts"
+  instance : "crash-on-start-restarts"
+  retry_config {max_retries : 1}
 }
 
 state {
   condition {
-    custom_state {
-        mode: "E2E-TESTS"
-        state: "crash-on-start-default-retries"
-    }
+    custom_state {mode : "E2E-TESTS" state : "crash-on-create-restarts"}
   }
+  instances_states {created : "crash-on-create-restarts"}
+}
+
+state {
+  condition {
+    custom_state {mode : "E2E-TESTS" state : "crash-on-create-no-restarts"}
+  }
+  instances_states {created : "crash-on-create-no-restarts"}
+}
+
+state {
   instances_states {
-      started: "crash-on-start-default-retries"
+    created : "crash-on-start-no-restarts"
+    created : "crash-on-start-restarts"
   }
 }
 
-group_mapping { group: "monitoring_and_recovering_bundle_started" instance: "crash-on-start-long-recovery" }
+state {
+  condition {
+    custom_state {mode : "E2E-TESTS" state : "crash-on-start-no-restarts"}
+  }
+  instances_states {started : "crash-on-start-no-restarts"}
+}
+
+state {
+  condition {
+    custom_state {mode : "E2E-TESTS" state : "crash-on-start-restarts"}
+  }
+  instances_states {started : "crash-on-start-restarts"}
+}
+
+state {
+  condition {
+    custom_state {mode : "E2E-TESTS" state : "crash-on-start-default-retries"}
+  }
+  instances_states {started : "crash-on-start-default-retries"}
+}
+
+group_mapping {
+  group : "monitoring_and_recovering_bundle_started"
+  instance : "crash-on-start-long-recovery"
+}

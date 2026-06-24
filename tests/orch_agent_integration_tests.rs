@@ -79,16 +79,8 @@ mod tests {
         async fn async_drop(&self) {
             let _ = self
                 .set_custom_state(SetCustomStateRequest {
-                    mode: "CHARGING".to_string(),
+                    mode: "RUST-TESTS".to_string(),
                     value: "UNDEFINED".to_string(),
-                    timestamp: MessageField::some(Timestamp::now()),
-                    ..Default::default()
-                })
-                .await;
-            let _ = self
-                .set_custom_state(SetCustomStateRequest {
-                    mode: "LIFECYCLE".to_string(),
-                    value: "reset".to_string(),
                     timestamp: MessageField::some(Timestamp::now()),
                     ..Default::default()
                 })
@@ -174,7 +166,7 @@ mod tests {
         let mut context = TestContext::new("invalid-mode").await;
         // WHEN
         let res = send_custom_update(
-            "CHARGING&",
+            "RUST-TESTS&",
             "value",
             &mut context,
             MessageField::some(Timestamp::now()),
@@ -346,8 +338,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_crash_on_restartable_create_after_start_sends_failed_notification_and_succeess_created(
-    ) {
+    async fn test_crash_on_restartable_create_after_start_sends_failed_notification_and_success_created()
+     {
         let lock = NamedLock::create("test_lock").unwrap();
         let _guard = lock.lock().unwrap();
 
@@ -651,7 +643,7 @@ mod tests {
         let mut context = TestContext::new("invalid-value").await;
         // WHEN
         let res = send_custom_update(
-            "CHARGING",
+            "RUST-TESTS",
             "&*^%$$%^&*",
             &mut context,
             MessageField::some(Timestamp::now()),
@@ -693,7 +685,7 @@ mod tests {
         assert_service_is_destroyed(&fqin);
         // Start service bundle so we can stop in the next step
         let res = send_custom_update(
-            "CHARGING",
+            "RUST-TESTS",
             "ON",
             &mut context,
             MessageField::some(Timestamp::now()),
@@ -703,7 +695,7 @@ mod tests {
         assert_service_is_started(&fqin);
         // WHEN stopping the service bundle
         let res = send_custom_update(
-            "CHARGING",
+            "RUST-TESTS",
             "OFF",
             &mut context,
             MessageField::some(Timestamp::now()),
@@ -729,16 +721,16 @@ mod tests {
         let middle_timestamp = MessageField::some(Timestamp::now());
         let newest_timestamp = MessageField::some(Timestamp::now());
         // Start service bundle
-        let res = send_custom_update("CHARGING", "ON", &mut context, newest_timestamp).await;
+        let res = send_custom_update("RUST-TESTS", "ON", &mut context, newest_timestamp).await;
         assert!(res.is_ok());
         assert_service_is_started(&fqin);
         // WHEN sending a new value but with oldest timestamp than the previously set
-        let res = send_custom_update("CHARGING", "OFF", &mut context, oldest_timestamp).await;
+        let res = send_custom_update("RUST-TESTS", "OFF", &mut context, oldest_timestamp).await;
         // THEN the mode should not have been applied, so the bundle should be still in started state
         assert!(res.is_ok());
         assert_service_is_started(&fqin);
         // WHEN sending a new value newest than the previous one but oldest than the first one set
-        let res = send_custom_update("CHARGING", "OFF", &mut context, middle_timestamp).await;
+        let res = send_custom_update("RUST-TESTS", "OFF", &mut context, middle_timestamp).await;
         // THEN the mode should not have been applied, so the bundle should be still in started state
         assert!(res.is_ok());
         assert_service_is_started(&fqin);
@@ -769,7 +761,7 @@ mod tests {
 
     async fn send_lifecycle_update(context: &mut TestContext, custom_state_value: &str) {
         let res = send_custom_update(
-            "LIFECYCLE",
+            "RUST-TESTS",
             custom_state_value,
             context,
             MessageField::some(Timestamp::now()),
