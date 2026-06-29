@@ -76,7 +76,7 @@ async fn handle_unit_change_stream(
                 }
                 CommsServiceUnitChangeEvent::Unregistered(sud) => {
                     debug!(
-                        "Service Unit Definition unregistered for Unit Type {:?} in VM {:?}",
+                        "(TEST_LOG) Service Unit Definition unregistered for Unit Type {:?} in VM {:?}",
                         unit_name,
                         sud.get_service_bundle_identity().get_fqin().get_sdv_vm_name()
                     );

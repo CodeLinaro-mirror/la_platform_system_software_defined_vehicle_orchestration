@@ -503,7 +503,7 @@ impl StatesClientSubscriber for OrchStateSubscriber {
             if let Ok(current_power_state) = current_power_state_res {
                 debug!("Resubscribing to power modes after binder death successfully.");
                 if let Some(power_state_string) = power_state_to_string(current_power_state) {
-                    debug!("Setting current power state {power_state_string:?}.");
+                    debug!("(TEST_LOG) Setting current power state {power_state_string:?}.");
                     let res = update_sender_clone.blocking_send(Arc::new(StateUpdateRequest {
                         update_event: StateChange(Mode::Power, power_state_string.to_string()),
                         state_notifier: Mutex::new(None), // No way to notify completion of task as there's no callback
@@ -562,7 +562,7 @@ fn get_vpm_binder_service() -> Strong<dyn IPowerStateClientApi> {
         warn!("Retrying connection to VPM: {error}");
         get_vpm_binder_service()
     });
-    debug!("Successfully fetched VPM binder");
+    debug!("(TEST_LOG) Successfully fetched VPM binder");
 
     result
 }
