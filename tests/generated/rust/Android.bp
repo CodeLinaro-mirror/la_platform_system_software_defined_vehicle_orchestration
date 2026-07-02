@@ -35,9 +35,10 @@ genrule {
         "vsidlc",
         "soong_zip",
         "generate_zip_catalog",
+        "avbtool",
     ],
     out: [
-        "generated_rs.zip",
+        "generated.zip",
     ],
     cmd: "bash $(location generate_zip_catalog) " +
         "$(location vsidlc) " +
@@ -45,5 +46,6 @@ genrule {
         "'$(locations :orch_test_catalog_files)' " +
         "$(genDir) " +
         "$(out)" +
-        " '$(locations :libsdv_vpm_protos) $(locations :vpm_v1_catalog_files) $(locations :system_software_defined_vehicle_automotive_services_vpm_stable_vsidl) $(locations :libsdv_orch_protos_stable) $(locations :orch_v1_catalog_files) $(locations :system_software_defined_vehicle_core_services_orchestration_engine_stable_vsidl)'",
+        " '$(locations :libsdv_vpm_protos) $(locations :vpm_v1_catalog_files) $(locations :system_software_defined_vehicle_automotive_services_vpm_stable_vsidl) $(locations :libsdv_orch_protos_stable) $(locations :orch_v1_catalog_files) $(locations :system_software_defined_vehicle_core_services_orchestration_engine_stable_vsidl)'" +
+        " -- --target-api latest",
 }
