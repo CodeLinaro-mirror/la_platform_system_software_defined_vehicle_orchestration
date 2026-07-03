@@ -17,13 +17,13 @@
 
 # This manifest will be used by a config-only APEX for the Orchestrator.
 sdv_service_bundle_metadata {
-    # This name must match the agent's Bundle Name
-    name: "OrchestratorServiceBundle"
-    version_number: 1
-    version_name: "1"
+  # This name must match the agent's Bundle Name
+  name: "OrchestratorServiceBundle"
+  version_number: 1
+  version_name: "1"
 
-    # Reference the manifest itself to mark this as a config-only declaration.
-    native_library_path: "etc/sdv_service_bundles_manifest.textproto"
+  # Reference the manifest itself to mark this as a config-only declaration.
+  native_library_path: "etc/sdv_service_bundles_manifest.textproto"
 
-    authorization_policy_path: "etc/acl.textproto"
+  authorization_policy_path: "etc/permissions.textproto"
 }
