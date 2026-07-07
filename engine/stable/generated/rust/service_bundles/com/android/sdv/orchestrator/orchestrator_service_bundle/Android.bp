@@ -43,7 +43,6 @@ rust_library {
         "libsdv_rs",
         "libfutures",
         "libsdv_vpm_api",
-        "libvsidl_v1_stdlib_proto_rs",
         "libsdv_orch_api_stable",
         "libcom_android_sdv_orchestrator_custom_state_service_rpc_rs",
         "libsdv_proto_reflection_rs",
