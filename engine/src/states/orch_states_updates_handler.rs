@@ -467,7 +467,7 @@ impl OrchestratorStateUpdatesHandler {
         let dump_reporter =
             Arc::new(OrchStateDumper::new(state_update_queue.clone(), process_dump_info.clone()));
         if let Some(dump) = dm {
-            dump.add_reporter("Engine state", &dump_reporter.clone());
+            dump.add_reporter("Engine state", Arc::downgrade(&dump_reporter));
         }
 
         let mut queue_handler = TransitionQueueHandler::new(
