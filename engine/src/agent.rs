@@ -135,7 +135,7 @@ impl Agent {
             crash_notifier.clone(),
             new_listener_receiver,
         ));
-        dm.add_reporter("Configuration state", &orch.clone());
+        dm.add_reporter("Configuration state", Arc::downgrade(&orch));
         OrchestratorStateUpdatesHandler::new(
             orch,
             Arc::new(Mutex::new(modes)),
