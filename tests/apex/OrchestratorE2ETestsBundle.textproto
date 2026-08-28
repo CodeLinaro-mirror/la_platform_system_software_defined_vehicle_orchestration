@@ -24,8 +24,8 @@ instance : "recover-power-mode"
 instance : "recover-vehicle-mode"
 instance : "crashed-notification"
 
-custom_mode : "CHARGING"
 custom_mode : "E2E-TESTS"
+custom_mode : "E2E-TESTS-AUX"
 
 retry_mapping {
   instance : "crashed-notification"
@@ -49,7 +49,8 @@ state {
       vehicle_state : "VEHICLE_ON"
       vehicle_state : "LIFE_ON_BOARD"
       power_state : "ON"
-      custom_state {mode : "CHARGING" state : "ON"}
+      custom_state {mode : "E2E-TESTS" state : "ON"}
+      custom_state {mode : "E2E-TESTS-AUX" state : "ON"}
     }
   }
   instances_states {started : "sample-main"}
